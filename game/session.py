@@ -45,6 +45,7 @@ class GameSession:
             self.fullscreen = False
             self.settings_notice = '1920×1080 전체화면을 사용할 수 없습니다.'
         self.apply_volume()
+        self.menu.load_sounds()
 
     def change_setting(self, key, direction):
         self.settings_notice = ''

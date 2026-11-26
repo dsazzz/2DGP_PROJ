@@ -161,6 +161,8 @@ class PlayMode(WorldMode):
                           and event.window.event == s.SDL_WINDOWEVENT_FOCUS_LOST)
             if key in (s.SDLK_p, s.SDLK_ESCAPE, s.SDLK_F5) or lost_focus:
                 session.scene.handle_events(events[:i])
+                if key in (s.SDLK_p, s.SDLK_ESCAPE):
+                    session.menu.play_sound('back')
                 if key == s.SDLK_F5:
                     framework.push_mode(LoadingMode(session, self))
                 else:
@@ -202,7 +204,12 @@ class PauseMode(WorldMode):
                 if key == s.SDLK_F5:
                     framework.push_mode(LoadingMode(session, self))
                     return
-                action = 'play' if key == s.SDLK_p else 'restart'
+                if key == s.SDLK_p:
+                    session.menu.play_sound('back')
+                    action = 'play'
+                else:
+                    session.menu.play_sound('confirm')
+                    action = 'restart'
             else:
                 action = session.menu.handle(key, session, paused=True)
 

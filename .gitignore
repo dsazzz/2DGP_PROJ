@@ -3,6 +3,7 @@
 !/.gitignore
 !/game/
 !/art/
+!/sound/
 !/requirements.txt
 
 # Original JavaScript is kept locally; the game uses the Python port.
