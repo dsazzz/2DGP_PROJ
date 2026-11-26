@@ -69,8 +69,8 @@ class Menu:
         self.selected = 0
         self.settings = False
 
-    def handle(self, key, game):
-        actions = PAUSE_ACTIONS if game.mode == 'pause' else TITLE_ACTIONS
+    def handle(self, key, game, *, paused=False):
+        actions = PAUSE_ACTIONS if paused else TITLE_ACTIONS
         if key in (s.SDLK_UP, s.SDLK_DOWN):
             count = len(SETTINGS) + 1 if self.settings else len(actions)
             direction = 1 if key == s.SDLK_DOWN else -1
@@ -81,7 +81,7 @@ class Menu:
             elif key in (s.SDLK_LEFT, s.SDLK_RIGHT, s.SDLK_RETURN) and self.selected < len(SETTINGS):
                 game.change_setting(SETTINGS[self.selected][0], -1 if key == s.SDLK_LEFT else 1)
         elif key == s.SDLK_ESCAPE:
-            return 'play' if game.mode == 'pause' else 'quit'
+            return 'play' if paused else 'quit'
         elif key == s.SDLK_RETURN:
             action = actions[self.selected]
             if action == 'settings':
@@ -120,8 +120,7 @@ class Menu:
             self.cursor = p.load_image(str(ART_ROOT / 'environment/backgrounds/title-cursor.png'))
         self.cursor.draw(x, y)
 
-    def draw_settings(self, game):
-        paused = game.mode == 'pause'
+    def draw_settings(self, game, *, paused=False):
         name_x, value_x, top, spacing, size = (727, 970, 651, 75, 38) if paused else (126, 370, 551, 59, 32)
         values = {'fullscreen': '전체화면 1920×1080' if game.fullscreen else '창 모드 960×540'}
         values.update({key: f'{value}%' for key, value in game.volumes.items()})
@@ -145,7 +144,7 @@ class Menu:
         try:
             self.pause_background.draw(960, 540)
             if self.settings:
-                self.draw_settings(game)
+                self.draw_settings(game, paused=True)
                 return
             self.label('PAUSED', 132, 960, 829, TEXT, font_name='georgia.ttf', centered=True)
             for row, (_, caption) in enumerate(PAUSE_ITEMS):

@@ -9,25 +9,34 @@ if __package__ in (None, ''):
 import pico2d as p
 import sdl2 as s
 
-from game.modes import GameModes
+from game.core import framework
 from game.core.display import LOGICAL_SIZE, configure_display
-from game.core.framework import GameFramework
+from game.core.loop import run as run_loop
+from game.modes import TitleMode
+from game.session import GameSession
 
 
 def main(*, vsync=False, profile=False):
     s.SDL_SetHint(s.SDL_HINT_RENDER_SCALE_QUALITY, b'0')
     s.SDL_SetHintWithPriority(s.SDL_HINT_RENDER_VSYNC, b'1' if vsync else b'0', s.SDL_HINT_OVERRIDE)
     p.open_canvas(*LOGICAL_SIZE, sync=vsync)
-    game = None
+    session = None
     try:
-        game = GameModes()
-        game.apply_settings()
+        session = GameSession()
+        session.apply_settings()
         configure_display(profile)
-        GameFramework(game, profile=profile).run()
+        framework.change_mode(TitleMode(session))
+        framework.apply_pending()
+        run_loop(profile=profile)
     finally:
-        if game is not None:
-            game.close()
-        p.close_canvas()
+        try:
+            framework.shutdown()
+        finally:
+            try:
+                if session is not None:
+                    session.close()
+            finally:
+                p.close_canvas()
 
 
 def run():

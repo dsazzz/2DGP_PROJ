@@ -1,72 +1,97 @@
-"""SDL 입력, 고정 물리 시간과 화면 제출을 관리한다."""
-import ctypes
-from time import perf_counter
+"""게임 모드 스택을 관리한다.
 
-import pico2d as p
+모드 스택은 pushdown automaton 패턴이다(Nystrom, Game Programming Patterns, State 장).
+진입과 이탈은 해당 모드에 알리고, 실행 중인 메서드가 끝나도록 전환은 프레임 끝에 적용한다.
+"""
+
 import sdl2 as s
 
-from game.core.loop import FIXED_DT, FixedStep
+
+_stack = []
+_pending = []
+_quit_requested = False
 
 
-def poll_events():
-    events = []
-    event = s.SDL_Event()
-    while s.SDL_PollEvent(ctypes.byref(event)):
-        events.append(event)
-        event = s.SDL_Event()
-    return events
+def current_mode():
+    return _stack[-1] if _stack else None
 
 
-class GameFramework:
-    def __init__(self, game, *, profile=False):
-        self.game = game
-        self.profile = profile
+def change_mode(mode):
+    _pending.append(('change', mode))
 
-    def run(self):
-        game = self.game
-        stepper = FixedStep(clock=perf_counter)
-        mode = game.mode
-        sample_start = perf_counter()
-        frames = update_steps = 0
-        update_total = draw_total = present_total = 0.0
-        while game.running:
-            game.handle_events(poll_events())
-            if not game.running:
-                break
-            now = perf_counter()
-            if game.mode != mode:
-                stepper.reset(now)
-            mode = game.mode
-            steps = stepper.pump(now) if game.updating else 0
-            if self.profile:
-                update_start = perf_counter()
-            executed = 0
-            for _ in range(steps):
-                game.update(FIXED_DT)
-                executed += 1
-                if not game.updating:
-                    break
-            draw_start = perf_counter()
-            if self.profile and steps:
-                update_steps += executed
-                update_total += draw_start - update_start
-            game.draw(stepper.alpha)
-            present_start = perf_counter()
-            p.update_canvas()
-            presented = perf_counter()
-            if self.profile:
-                frames += 1
-                draw_total += present_start - draw_start
-                present_total += presented - present_start
-                sample_time = presented - sample_start
-                if sample_time >= 1:
-                    update_ms = update_total * 1000 / update_steps if update_steps else 0.0
-                    print(f'{frames / sample_time:6.1f} FPS | '
-                          f'update {update_ms:.2f} ms/step | '
-                          f'draw {draw_total * 1000 / frames:.2f} ms | '
-                          f'present {present_total * 1000 / frames:.2f} ms', flush=True)
-                    sample_start = presented
-                    frames = update_steps = 0
-                    update_total = draw_total = present_total = 0.0
-            if game.after_present():
-                stepper.reset()
+
+def push_mode(mode):
+    _pending.append(('push', mode))
+
+
+def pop_mode():
+    _pending.append(('pop', None))
+
+
+def has_pending():
+    return bool(_pending)
+
+
+def _exit_top():
+    try:
+        _stack[-1].exit()
+    finally:
+        _stack.pop()
+
+
+def apply_pending():
+    """전환 요청과 생명주기 메서드가 추가한 요청을 순서대로 처리한다."""
+    applied = bool(_pending)
+    while _pending:
+        action, mode = _pending.pop(0)
+        if action == 'pop':
+            if _stack:
+                _exit_top()
+            if _stack:
+                _stack[-1].resume()
+            else:
+                request_quit()
+            continue
+        if action == 'change':
+            while _stack:
+                _exit_top()
+        elif _stack:
+            _stack[-1].pause()
+        _stack.append(mode)
+        mode.enter()
+    return applied
+
+
+def request_quit():
+    global _quit_requested
+    _quit_requested = True
+
+
+def running():
+    return not _quit_requested and bool(_stack)
+
+
+def shutdown():
+    global _quit_requested
+    error = None
+    try:
+        while _stack:
+            try:
+                _exit_top()
+            except Exception as exc:
+                if error is None:
+                    error = exc
+    finally:
+        _pending.clear()
+        _quit_requested = False
+    if error is not None:
+        raise error
+
+
+def handle_events(events):
+    if any(event.type == s.SDL_QUIT for event in events):
+        request_quit()
+        return
+    mode = current_mode()
+    if mode is not None:
+        mode.handle_events(events)
