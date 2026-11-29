@@ -257,17 +257,26 @@ class DisappearingPlatformView:
     def draw(self, offset=(0, 0)):
         if not self.frames:
             return
+        warning = self.platform.state == 'WARNING'
+        age = self.platform.warning_time - self.platform.time_left
+        opacity = .35 if warning and int(age * 10) % 2 else 1
         if self.visual is not None:
             x, y, w, h = self.visual['source']
             row_shift = self.frames[0]['rect'][1] - self.frame_sets['READY'][0]['rect'][1]
             source = [x, y + row_shift, w, h]
-            draw_visual(self.visual, self.images, offset, source=source)
+            path = self.visual['image']
+            if path not in self.images:
+                self.images[path] = p.load_image(path)
+            image = self.images[path]
+            image.opacify(opacity)
+            try:
+                draw_visual(self.visual, self.images, offset, source=source)
+            finally:
+                image.opacify(1)
             return
         if self.image is None:
             self.image = p.load_image(str(self.image_path))
-        warning = self.platform.state == 'WARNING'
-        age = self.platform.warning_time - self.platform.time_left
-        self.image.opacify(.35 if warning and int(age * 10) % 2 else 1)
+        self.image.opacify(opacity)
         try:
             _draw_platform(self.image, self.frames, self.platform.area, offset)
         finally:
