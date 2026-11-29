@@ -98,7 +98,7 @@ class JumpPlatform:
 
 
 class MovingPlatform:
-    """높이를 유지하면서 시작 x와 끝 x 사이를 일정 속도로 왕복한다."""
+    """새로 탑승하면 한 번 왕복하고 출발점에서 기다린다."""
 
     def __init__(self, area, end_x, speed=64):
         if not all(math.isfinite(value) for value in (end_x, speed)) or speed < 0:
@@ -114,20 +114,33 @@ class MovingPlatform:
         self.area = self.start_area
         self.previous_area = self.area
         self.delta = (0.0, 0.0)
-        self._travel = 0.0
+        self._travel = None
+        self._occupied = False
 
     def update(self, dt):
         if not math.isfinite(dt) or dt < 0:
             raise ValueError('dt must be finite and nonnegative')
         self.previous_area = previous = self.area
-        if self._length:
-            # 끝점을 넘긴 거리도 되돌아오는 구간에 반영한다.
-            self._travel = (self._travel + self.speed * dt) % (2 * self._length)
-            progress = min(self._travel, 2 * self._length - self._travel) / self._length
-            start = self.start_area
-            self.area = AABB(start.left + self._dx * progress,
-                             start.bottom, start.width, start.height)
+        if self._travel is not None:
+            travel = self._travel + self.speed * dt
+            total = 2 * self._length
+            if travel >= total or math.isclose(travel, total, rel_tol=0, abs_tol=1e-9):
+                self._travel = None
+                self.area = self.start_area
+            else:
+                self._travel = travel
+                progress = min(travel, total - travel) / self._length
+                start = self.start_area
+                self.area = AABB(start.left + self._dx * progress,
+                                 start.bottom, start.width, start.height)
         self.delta = (self.area.left - previous.left, 0.0)
+
+    def trigger(self, player):
+        """윗면에 새로 접지했을 때만 대기 중인 발판을 출발시킨다."""
+        occupied = player.state != 'DEAD' and player.grounded and self.supports(player.body)
+        if occupied and not self._occupied and self._travel is None and self._length and self.speed:
+            self._travel = 0.0
+        self._occupied = occupied
 
     def area_at(self, fraction):
         """이번 갱신 구간의 상자. 플레이어의 분할된 대시 이동에서도 사용한다."""

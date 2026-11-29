@@ -1,8 +1,8 @@
 """Playable world's rendering; never changes gameplay state."""
 import ctypes
 import json
+from math import cos, sin, tau
 
-import numpy as np
 import pico2d as p
 from pico2d import pico2d as canvas
 import sdl2 as s
@@ -17,7 +17,7 @@ from game.world.terrain import TerrainView
 from game.core.paths import ART_ROOT
 from game.objects.player_view import PlayerView
 from game.core.rendering import draw_clip
-from game.vfx.pico import PicoEffect, load_rgba
+from game.vfx.pico import PicoEffect
 from game.core.display import LOGICAL_SIZE, DEFAULT_VIEW_MODE, VIEW_SIZES
 
 
@@ -55,33 +55,10 @@ class WorldView:
         self.frames = {frame['id']: frame for frame in self.environment['assets']}
         self.tiles = TerrainView(scene.data['tile_layers'])
         try:
-            self._load_backgrounds()
             self.tiles.preload()
         except Exception:
             self.close()
             raise
-
-    def _load_backgrounds(self):
-        # 기존 반투명 어두운 색을 배경 픽셀에 미리 적용한다.
-        tint = np.array([8, 6, 18], dtype=np.uint16) * 48
-        for name in ('lab-wall', 'containment', 'resonance'):
-            path = 'backgrounds/' + name + '.png'
-            pixels = load_rgba(ART_ROOT / 'environment' / path)
-            pixels[..., :3] = (pixels[..., :3].astype(np.uint16) * 207 + tint) // 255
-            height, width = pixels.shape[:2]
-            surface = s.SDL_CreateRGBSurfaceWithFormatFrom(ctypes.c_void_p(pixels.ctypes.data),
-                width, height, 32, width * 4, s.SDL_PIXELFORMAT_RGBA32)
-            if not surface:
-                raise RuntimeError(s.SDL_GetError().decode('utf-8'))
-            try:
-                texture = s.SDL_CreateTextureFromSurface(canvas.renderer, surface)
-            finally:
-                s.SDL_FreeSurface(surface)
-            if not texture:
-                raise RuntimeError(s.SDL_GetError().decode('utf-8'))
-            if (pixels[..., 3] == 255).all():
-                s.SDL_SetTextureBlendMode(texture, s.SDL_BLENDMODE_NONE)
-            self.images[path] = p.Image(texture)
 
     def reset(self):
         self.player.reset()
@@ -104,6 +81,11 @@ class WorldView:
         camera.width, camera.height = model.width, model.height
         x = model.x + (self.previous_camera[0] - model.x) * (1 - alpha)
         y = model.y + (self.previous_camera[1] - model.y) * (1 - alpha)
+        tutorial = self.scene.absorb_tutorial
+        if tutorial is not None and tutorial.framing:
+            source = tutorial.source.area
+            look_ahead = min(source.left - camera.width * .65, model.bounds.right - camera.width)
+            x += max(0.0, look_ahead - x) * tutorial.framing
         # 출력 표면의 한 픽셀에 원점을 맞춰 경계 타일도 묶어서 그린다.
         sx, sy = ctypes.c_float(), ctypes.c_float()
         s.SDL_RenderGetScale(canvas.renderer, ctypes.byref(sx), ctypes.byref(sy))
@@ -145,36 +127,37 @@ class WorldView:
         finally:
             image.opacify(1)
 
-    def background(self, camera=None):
-        camera = camera or self.scene.camera
-        offset_x, offset_y = camera.offset
-        image = self.image('backgrounds/lab-wall.png')
-        x0 = -(offset_x * .2 % 384)
-        y0 = -(offset_y * .1 % 256)
-        for col in range(int(camera.width // 384) + 2):
-            x = x0 + col * 384
-            for row in range(int(camera.height // 256) + 2):
-                y = y0 + row * 256
-                draw_clip(image, 0, 0, image.w, image.h, 0, '', x + 192, y + 128, 384, 256)
-        # 고정 배경 판은 플레이 영역보다 뒤에 두어 기믹과 혼동하지 않는다.
-        for world_x, name in ((1152, 'containment'), (2592, 'resonance')):
-            x = world_x - offset_x * .85
-            if -640 < x < camera.width:
-                image = self.image('backgrounds/' + name + '.png')
-                draw_clip(image, 0, 0, image.w, image.h, 0, '', x + 320, camera.height / 2, 640, 360)
-
     def terrain(self, camera=None):
         self.tiles.draw(camera or self.scene.camera, self.images)
 
-    def world(self, alpha=1.0):
+    def _draw_absorb_focus(self, camera, x, y, tutorial):
+        focus = tutorial.focus ** 2 * (3 - 2 * tutorial.focus)
+        self.rect(0, 0, camera.width, camera.height, (8, 5, 16, round(142 * focus)))
+        for index in range(9):
+            angle = index * tau / 9 + tutorial.particle_age * (.8 + .07 * index)
+            radius = 29 + 7 * (index % 3)
+            px = round(x + cos(angle) * radius)
+            py = round(y + sin(angle) * radius * .72)
+            size = 2 + index % 2
+            self.rect(px - 2, py - 2, size + 4, size + 4, (255, 170, 64, round(37 * focus)))
+            self.rect(px, py, size, size, (255, 223, 138, round(190 * focus)))
+        if tutorial.phase == 'redirect':
+            orb = tutorial.source.area
+            flash = max(0.0, (tutorial.focus - .35) / .65)
+            ox, oy = camera.to_screen(orb.left + orb.width / 2, orb.bottom + orb.height / 2)
+            self.rect(ox - 24, oy - 1, 49, 3, (255, 207, 103, round(240 * flash)))
+            self.rect(ox - 1, oy - 16, 3, 33, (255, 231, 163, round(200 * flash)))
+
+    def world(self, alpha=1.0, *, arrival=None):
         scene = self.scene
         camera = self._camera_for_frame(alpha)
         offset = camera.offset
         viewport = camera.view
+        tutorial = scene.absorb_tutorial
+        lit_source = None
         s.SDL_SetRenderDrawBlendMode(canvas.renderer, s.SDL_BLENDMODE_BLEND)
         s.SDL_SetRenderDrawColor(canvas.renderer, 16, 13, 26, 255)
         s.SDL_RenderClear(canvas.renderer)
-        self.background(camera)
         self.terrain(camera)
         self.electric_view.draw(camera)
         for view in self.platform_views:
@@ -212,12 +195,30 @@ class WorldView:
             elif isinstance(view, AbsorbSourceView):
                 bounds = view.draw_area
             if viewport.overlaps(bounds):
-                view.draw(draw_offset)
+                if tutorial is not None and tutorial.focus and obj is tutorial.source:
+                    lit_source = view
+                else:
+                    view.draw(draw_offset)
         dx = (self.previous_player[0] - scene.player.x) * (1 - alpha)
         dy = (self.previous_player[1] - scene.player.y) * (1 - alpha)
-        self.player.draw(offset, motion_offset=(dx, dy))
+        if tutorial is not None and tutorial.focus:
+            x, y = camera.to_screen(scene.player.x + dx, scene.player.y + dy + scene.player.body_height / 2)
+            self._draw_absorb_focus(camera, x, y, tutorial)
+            if lit_source is not None:
+                lit_source.draw(offset)
+        if arrival is None:
+            self.player.draw(offset, motion_offset=(dx, dy))
+        else:
+            run_age, remaining = arrival
+            start_x = camera.x - self.player.right_overhang
+            shift = (start_x - scene.player.x) * remaining ** 1.3
+            self.player.draw(offset, motion_offset=(shift, 0), run_age=run_age)
+        if tutorial is not None and tutorial.framing:
+            bar_height = 21 * tutorial.framing ** 2 * (3 - 2 * tutorial.framing)
+            self.rect(0, 0, camera.width, bar_height, (5, 4, 10, 240))
+            self.rect(0, camera.height - bar_height, camera.width, bar_height, (5, 4, 10, 240))
 
-    def draw(self, alpha=1.0):
+    def draw(self, alpha=1.0, *, arrival=None):
         if self.view_mode == 'zoom_half':
             if self._zoom_target is None:
                 self._zoom_target = s.SDL_CreateTexture(canvas.renderer, s.SDL_PIXELFORMAT_RGBA8888,
@@ -230,7 +231,7 @@ class WorldView:
             s.SDL_RenderSetScale(canvas.renderer, .5, .5)
             canvas.canvas_width, canvas.canvas_height = 1280, 720
             try:
-                self.world(alpha)
+                self.world(alpha, arrival=arrival)
             finally:
                 s.SDL_SetRenderTarget(canvas.renderer, None)
                 s.SDL_RenderSetLogicalSize(canvas.renderer, 640, 360)
@@ -240,7 +241,7 @@ class WorldView:
             width, height = VIEW_SIZES[self.view_mode]
             s.SDL_RenderSetLogicalSize(canvas.renderer, width, height)
             canvas.canvas_width, canvas.canvas_height = width, height
-            self.world(alpha)
+            self.world(alpha, arrival=arrival)
         s.SDL_RenderSetLogicalSize(canvas.renderer, *LOGICAL_SIZE)
         canvas.canvas_width, canvas.canvas_height = LOGICAL_SIZE
 

@@ -117,7 +117,8 @@ class Menu:
                 return action
         return None
 
-    def label(self, text, size, x, y, color, *, font_name='malgunbd.ttf', glow=False, centered=False):
+    def label(self, text, size, x, y, color, *, font_name='malgunbd.ttf', glow=False,
+              centered=False, opacity=1.0):
         key = text, size, color, font_name, glow
         if key not in self.labels:
             path = Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts' / font_name
@@ -138,9 +139,51 @@ class Menu:
                 sdlttf.TTF_CloseFont(font.font)
         image, halo = self.labels[key]
         center = x if centered else x + image.w / 2
-        if halo is not None:
-            halo.draw(center, y)
-        image.draw(center, y)
+        for texture in (halo, image):
+            if texture is not None:
+                if opacity == 1.0:
+                    texture.draw(center, y)
+                else:
+                    texture.opacify(opacity)
+                    try:
+                        texture.draw(center, y)
+                    finally:
+                        texture.opacify(1)
+
+    def _keycap(self, key, x, y, width, height, opacity, *, active=False):
+        renderer = canvas.renderer
+        s.SDL_SetRenderDrawBlendMode(renderer, s.SDL_BLENDMODE_BLEND)
+        box = s.SDL_FRect(x - width / 2, LOGICAL_SIZE[1] - y - height / 2, width, height)
+        s.SDL_SetRenderDrawColor(renderer, 15, 13, 24, round(223 * opacity))
+        s.SDL_RenderFillRectF(renderer, ctypes.byref(box))
+        color = SELECTED if active else (166, 156, 179)
+        s.SDL_SetRenderDrawColor(renderer, *color, round((230 if active else 148) * opacity))
+        s.SDL_RenderDrawRectF(renderer, ctypes.byref(box))
+        self.label(key, 28 if height >= 40 else 15, x, y, SELECTED if active else TEXT,
+                   centered=True, opacity=opacity, glow=active and height >= 40)
+
+    def draw_tutorial_controls(self, amount):
+        opacity = amount * amount * (3 - 2 * amount)
+        for x, key, action in ((320, '← / →', '이동'), (480, 'SPACE', '점프'), (640, 'SHIFT', '대시')):
+            self._keycap(key, x, 67, 72, 26, opacity)
+            self.label(action, 15, x, 41, TEXT, centered=True, opacity=opacity)
+
+    def draw_absorb_prompt(self, amount):
+        opacity = amount * amount * (3 - 2 * amount)
+        x, y = LOGICAL_SIZE[0] / 2, LOGICAL_SIZE[1] * .59 + 6 * opacity
+        for key, dx, dy in (('↑', -70, 44), ('←', -114, 0), ('↓', -70, 0), ('→', -26, 0)):
+            self._keycap(key, x + dx, y + dy, 39, 40, opacity, active=True)
+        self.label('+', 22, x + 8, y, TEXT, centered=True, opacity=opacity)
+        self._keycap('SHIFT', x + 78, y, 108, 40, opacity, active=True)
+        self.label('흡수 대시', 17, x, y - 32, TEXT, centered=True, opacity=opacity)
+
+    def draw_recovered_jump_prompt(self, amount):
+        opacity = amount * amount * (3 - 2 * amount)
+        x, y = LOGICAL_SIZE[0] / 2, LOGICAL_SIZE[1] * .61 + 6 * opacity
+        self._keycap('→', x - 67, y, 54, 47, opacity, active=True)
+        self.label('+', 22, x - 30, y, TEXT, centered=True, opacity=opacity)
+        self._keycap('SPACE', x + 37, y, 114, 47, opacity, active=True)
+        self.label('흡수로 점프 회복', 17, x, y - 36, TEXT, centered=True, opacity=opacity)
 
     def draw_cursor(self, x, y):
         if self.cursor is None:

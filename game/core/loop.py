@@ -18,10 +18,10 @@ class FixedStep:
         self.fixed_dt = fixed_dt
         self.reset()
 
-    def pump(self, now=None):
+    def pump(self, now=None, *, time_scale=1.0):
         """흐른 시간을 누적하고 이번에 실행할 틱 수를 반환한다."""
         now = self._clock() if now is None else now
-        self.accumulator += min(max(now - self.previous, 0.0), 0.1)
+        self.accumulator += min(max(now - self.previous, 0.0), 0.1) * time_scale
         self.previous = now
         steps = int((self.accumulator + self.fixed_dt * 1e-9) / self.fixed_dt)
         self.accumulator = max(0.0, self.accumulator - steps * self.fixed_dt)
@@ -48,6 +48,7 @@ def poll_events():
 
 def run(*, profile=False):
     stepper = FixedStep(clock=perf_counter)
+    frame_time = stepper.previous
     sample_start = perf_counter()
     frames = update_steps = 0
     update_total = draw_total = present_total = 0.0
@@ -56,14 +57,18 @@ def run(*, profile=False):
         if not framework.running():
             break
         mode = framework.current_mode()
-        steps = stepper.pump() if mode.updating and not framework.has_pending() else 0
+        now = perf_counter()
+        mode.advance_frame(min(max(now - frame_time, 0.0), 0.1))
+        frame_time = now
+        steps = (stepper.pump(now, time_scale=mode.time_scale)
+                 if mode.updating and not framework.has_pending() else 0)
         if profile:
             update_start = perf_counter()
         executed = 0
         for _ in range(steps):
             mode.update(FIXED_DT)
             executed += 1
-            if framework.has_pending() or not framework.running():
+            if not mode.time_scale or framework.has_pending() or not framework.running():
                 break
         if not framework.running():
             break
@@ -92,3 +97,4 @@ def run(*, profile=False):
         mode.after_present()
         if framework.running() and framework.apply_pending():
             stepper.reset()
+            frame_time = stepper.previous

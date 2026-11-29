@@ -8,10 +8,12 @@ import sdl2 as s
 from game.core import framework
 from game.core.display import LOGICAL_SIZE, VIEW_SIZES, WINDOW_SIZE
 from game.core.paths import ART_ROOT
+from game.world.scene import HORIZONTAL_KEYS, VERTICAL_KEYS
 
 
 TITLE_ITEMS = ('게임 시작', '환경 설정', '게임 종료')
 VIEW_KEYS = dict(zip((s.SDLK_F6, s.SDLK_F7, s.SDLK_F8, s.SDLK_F9, s.SDLK_F10), VIEW_SIZES))
+LEVEL_ARRIVAL_TIME = .48
 
 
 def pressed_key(event):
@@ -22,6 +24,7 @@ def pressed_key(event):
 
 class Mode:
     updating = False
+    time_scale = 1.0
 
     def __init__(self, session):
         self.session = session
@@ -42,6 +45,9 @@ class Mode:
         pass
 
     def update(self, dt):
+        pass
+
+    def advance_frame(self, dt):
         pass
 
     def draw(self, alpha):
@@ -136,9 +142,10 @@ class WorldMode(Mode):
 class PlayMode(WorldMode):
     updating = True
 
-    def __init__(self, session, scene):
+    def __init__(self, session, scene, *, run_in=False):
         super().__init__(session)
         self.scene = scene
+        self._arrival_age = 0.0 if run_in else None
 
     def enter(self):
         self.session.scene = self.scene
@@ -148,6 +155,8 @@ class PlayMode(WorldMode):
 
     def pause(self):
         self._set_paused(True)
+        if self.scene.absorb_tutorial is not None:
+            self.scene.absorb_tutorial.pause()
 
     def exit(self):
         self.scene.close()
@@ -160,7 +169,7 @@ class PlayMode(WorldMode):
             lost_focus = (event.type == s.SDL_WINDOWEVENT
                           and event.window.event == s.SDL_WINDOWEVENT_FOCUS_LOST)
             if key in (s.SDLK_p, s.SDLK_ESCAPE, s.SDLK_F5) or lost_focus:
-                session.scene.handle_events(events[:i])
+                self._handle_scene_events(events[:i])
                 if key in (s.SDLK_p, s.SDLK_ESCAPE):
                     session.menu.play_sound('back')
                 if key == s.SDLK_F5:
@@ -171,13 +180,68 @@ class PlayMode(WorldMode):
             if key in VIEW_KEYS:
                 session.view_mode = VIEW_KEYS[key]
                 session.apply_view()
-        session.scene.handle_events(events)
+        self._handle_scene_events(events)
+
+    def _handle_scene_events(self, events):
+        if self._arrival_age is not None:
+            # 입장 중에는 방향만 기억하고 점프와 대시는 받지 않는다.
+            self.scene.handle_events(event for event in events
+                                     if event.type in (s.SDL_KEYDOWN, s.SDL_KEYUP)
+                                     and (event.key.keysym.sym in HORIZONTAL_KEYS
+                                          or event.key.keysym.sym in VERTICAL_KEYS))
+            return
+        tutorial = self.scene.absorb_tutorial
+        if tutorial is not None and tutorial.active:
+            tutorial.handle_events(events)
+        else:
+            self.scene.handle_events(events)
+
+    @property
+    def time_scale(self):
+        if self._arrival_age is not None:
+            return 0.0
+        tutorial = self.scene.absorb_tutorial
+        return 1.0 if tutorial is None else tutorial.time_scale
+
+    def advance_frame(self, dt):
+        if self._arrival_age is not None:
+            self._arrival_age = min(LEVEL_ARRIVAL_TIME, self._arrival_age + dt)
+            return
+        tutorial = self.scene.absorb_tutorial
+        if tutorial is not None:
+            tutorial.advance_frame(dt)
 
     def update(self, dt):
         scene = self.session.scene
-        scene.update(dt)
+        if scene.absorb_tutorial is None:
+            scene.update(dt)
+        else:
+            scene.absorb_tutorial.update(dt)
         if scene.complete:
-            framework.push_mode(EndingMode(self.session))
+            identifier = self.session.next_level_identifier()
+            if identifier is not None:
+                framework.push_mode(LoadingMode(self.session, self, identifier=identifier))
+            else:
+                framework.push_mode(EndingMode(self.session))
+
+    def draw(self, alpha):
+        if self._arrival_age is not None:
+            remaining = 1 - self._arrival_age / LEVEL_ARRIVAL_TIME
+            self.scene.draw(1.0, arrival=(self._arrival_age, remaining))
+            return
+        super().draw(alpha if self.time_scale else 1.0)
+        tutorial = self.scene.absorb_tutorial
+        if tutorial is not None:
+            if tutorial.controls:
+                self.session.menu.draw_tutorial_controls(tutorial.controls)
+            if tutorial.jump_prompt:
+                self.session.menu.draw_recovered_jump_prompt(tutorial.jump_prompt)
+            elif tutorial.prompt:
+                self.session.menu.draw_absorb_prompt(tutorial.prompt)
+
+    def after_present(self):
+        if self._arrival_age == LEVEL_ARRIVAL_TIME:
+            self._arrival_age = None
 
 
 class PauseMode(WorldMode):
@@ -229,9 +293,10 @@ class PauseMode(WorldMode):
 
 
 class LoadingMode(WorldMode):
-    def __init__(self, session, previous=None):
+    def __init__(self, session, previous=None, *, identifier=None):
         super().__init__(session)
         self.previous = previous
+        self.identifier = identifier
 
     def enter(self):
         super().enter()
@@ -244,9 +309,10 @@ class LoadingMode(WorldMode):
 
     def _load(self):
         session = self.session
-        scene = session.load_level()
+        scene = session.load_level(self.identifier)
         if scene is not None:
-            framework.change_mode(PlayMode(session, scene))
+            run_in = self.previous is None or self.identifier is not None
+            framework.change_mode(PlayMode(session, scene, run_in=run_in))
         elif self.previous is None:
             framework.request_quit()
         else:

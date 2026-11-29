@@ -14,11 +14,206 @@ from game import main as entry
 from game import session as game_session
 from game.core import framework
 from game.core.loop import FIXED_DT, PHYSICS_HZ, FixedStep
-from game.modes import EndingMode, LoadingMode, Mode, PauseMode, PlayMode, TitleMode
+from game.modes import LEVEL_ARRIVAL_TIME, EndingMode, LoadingMode, Mode, PauseMode, PlayMode, TitleMode
+from game.world.absorb_tutorial import TUTORIAL_LEVEL
 from game.world.scene import PlayScene
 
 
 class MainLoop(unittest.TestCase):
+    def test_first_absorb_teaches_redirect_and_recovered_jump(self):
+        from tests.fixtures import empty_level
+
+        data = empty_level()
+        data.update(identifier=TUTORIAL_LEVEL, size=[1304, 544],
+                    floor=[[0, 0, 736, 160], [1088, 0, 216, 160]],
+                    checkpoints=[{'spawn': [68, 162], 'terminal': None}],
+                    sources=[[842, 218, 28, 28]], right_edge_exit=True)
+        scene = PlayScene(data)
+        tutorial = scene.absorb_tutorial
+        with TemporaryDirectory() as folder, patch.object(p, 'load_image'):
+            session = game_session.GameSession(Path(folder) / 'settings.json')
+            self.addCleanup(session.close)
+            self.addCleanup(framework.shutdown)
+            mode = PlayMode(session, scene)
+            framework.change_mode(mode)
+            framework.apply_pending()
+
+            def send(key, kind=s.SDL_KEYDOWN):
+                event = s.SDL_Event()
+                event.type, event.key.keysym.sym = kind, key
+                framework.handle_events([event])
+
+            stepper = FixedStep(clock=lambda: 0)
+            now = 0
+
+            def frame():
+                nonlocal now
+                now += 1 / 144
+                mode.advance_frame(1 / 144)
+                for _ in range(stepper.pump(now, time_scale=mode.time_scale)):
+                    mode.update(FIXED_DT)
+                    if mode.time_scale == 0 or framework.has_pending():
+                        break
+
+            send(s.SDLK_d)
+            jumped = dashed = settled = False
+            for _ in range(600):
+                if not jumped and scene.player.x >= 420:
+                    send(s.SDLK_z)
+                    jumped = True
+                if not dashed and scene.player.x >= 465:
+                    send(s.SDLK_x)
+                    dashed = True
+                frame()
+                settled |= tutorial.phase == 'settle'
+                if tutorial.phase == 'wait':
+                    break
+            self.assertTrue(settled, 'cutscene should capture the airborne approach')
+            self.assertEqual(tutorial.phase, 'wait')
+            self.assertEqual(scene.player.state, 'DASH')
+            self.assertGreater(scene.player.dash_left, 0)
+            self.assertTrue(tutorial.source.area.overlaps(scene.player.body))
+
+            frozen = (scene.elapsed, scene.player.body, scene.player.dash_left)
+            send(s.SDLK_d, s.SDL_KEYUP)
+            send(s.SDLK_x)
+            for _ in range(60):
+                frame()
+            self.assertEqual((scene.elapsed, scene.player.body, scene.player.dash_left), frozen)
+            self.assertEqual(tutorial.prompt, 1.0)
+            self.assertFalse(tutorial.source.consumed)
+
+            send(s.SDLK_RSHIFT)
+            frame()
+            self.assertEqual(tutorial.phase, 'wait')
+            send(s.SDLK_RIGHT)
+            self.assertEqual(tutorial.phase, 'confirm')
+            send(s.SDLK_RIGHT, s.SDL_KEYUP)
+            send(s.SDLK_RSHIFT, s.SDL_KEYUP)
+            for _ in range(120):
+                frame()
+                if tutorial.phase == 'wait_jump':
+                    break
+            self.assertEqual(tutorial.phase, 'wait_jump')
+            self.assertTrue(tutorial.source.consumed)
+            self.assertEqual(scene.player.speed_level, 2)
+            self.assertFalse(scene.player.grounded)
+            self.assertTrue(scene.player.can_jump)
+            frozen = (scene.elapsed, scene.player.body)
+            for _ in range(60):
+                frame()
+            self.assertEqual((scene.elapsed, scene.player.body), frozen)
+            self.assertEqual(tutorial.jump_prompt, 1.0)
+
+            send(s.SDLK_RIGHT)
+            send(s.SDLK_SPACE)
+            send(s.SDLK_SPACE, s.SDL_KEYUP)
+            for _ in range(4):
+                frame()
+            self.assertEqual(scene.player.state, 'JUMP')
+            self.assertFalse(scene.player.can_jump)
+            for _ in range(120):
+                frame()
+                if tutorial.phase == 'done':
+                    break
+            self.assertEqual(tutorial.phase, 'done')
+            self.assertTrue(scene.player.grounded)
+            self.assertGreater(scene.player.x, 1088)
+
+            for _ in range(240):
+                frame()
+                if framework.has_pending():
+                    break
+            framework.apply_pending()
+            self.assertIsInstance(framework.current_mode(), LoadingMode)
+            self.assertEqual(framework.current_mode().identifier, 'Level_1')
+            self.assertGreaterEqual(scene.player.body.left, scene.bounds.right)
+
+    def test_first_absorb_uses_selected_direction(self):
+        from tests.fixtures import empty_level
+
+        data = empty_level()
+        data.update(identifier=TUTORIAL_LEVEL, sources=[[300, 218, 28, 28]])
+        for keys, heading in (((s.SDLK_LEFT,), (-1, 0)), ((s.SDLK_UP,), (0, 1)),
+                              ((s.SDLK_DOWN,), (0, -1)), ((s.SDLK_UP, s.SDLK_RIGHT), (1, 1))):
+            with self.subTest(keys=keys):
+                scene = PlayScene(data)
+                tutorial, player = scene.absorb_tutorial, scene.player
+                player.x, player.y = 314, 218
+                player.jump()
+                player.dash(1, 0)
+                tutorial.phase = 'wait'
+                events = []
+                for key in (*keys, s.SDLK_LSHIFT):
+                    event = s.SDL_Event()
+                    event.type, event.key.keysym.sym = s.SDL_KEYDOWN, key
+                    events.append(event)
+                tutorial.handle_events(events)
+                tutorial.update(FIXED_DT)
+                self.assertTrue(tutorial.source.consumed)
+                dash = player.dash_vx, player.dash_vy
+                self.assertEqual(tuple((v > 0) - (v < 0) for v in dash), heading)
+
+    def test_second_campaign_level_treats_unavailable_third_as_final(self):
+        with TemporaryDirectory() as folder, patch.object(PlayScene, 'open'):
+            session = game_session.GameSession(Path(folder) / 'settings.json')
+            try:
+                scene = session.load_level('Level_1')
+                mode = PlayMode(session, scene)
+                framework.change_mode(mode)
+                framework.apply_pending()
+
+                player = scene.player
+                player.x = scene.bounds.right - player.body.width
+                player.land(max(area.top for area in scene.floors
+                                if area.left <= player.x < area.right))
+                event = s.SDL_Event()
+                event.type, event.key.keysym.sym = s.SDL_KEYDOWN, s.SDLK_RIGHT
+                framework.handle_events([event])
+                for _ in range(60):
+                    mode.update(FIXED_DT)
+                    if framework.has_pending():
+                        break
+                self.assertTrue(scene.complete)
+                framework.apply_pending()
+                if 'Level_2' in scene.data['level_identifiers']:
+                    self.assertIsInstance(framework.current_mode(), LoadingMode)
+                    framework.current_mode().after_present()
+                    framework.apply_pending()
+                    self.assertIsInstance(framework.current_mode(), PlayMode)
+                    self.assertEqual(session.scene.data['identifier'], 'Level_2')
+                else:
+                    self.assertIsInstance(framework.current_mode(), EndingMode)
+            finally:
+                framework.shutdown()
+                session.close()
+
+    def test_level_arrival_keeps_spawn_and_hands_off_after_last_frame(self):
+        from tests.fixtures import empty_level
+
+        scene = PlayScene(empty_level())
+        mode = PlayMode(Mock(), scene, run_in=True)
+        mode.enter()
+        spawn = scene.player.body
+        right, dash = s.SDL_Event(), s.SDL_Event()
+        right.type, right.key.keysym.sym = s.SDL_KEYDOWN, s.SDLK_RIGHT
+        dash.type, dash.key.keysym.sym = s.SDL_KEYDOWN, s.SDLK_LSHIFT
+        mode.handle_events([right, dash])
+
+        with patch.object(scene, 'draw') as draw:
+            mode.draw(0.0)
+            draw.assert_called_once_with(1.0, arrival=(0.0, 1.0))
+            mode.advance_frame(LEVEL_ARRIVAL_TIME)
+            mode.draw(0.0)
+            draw.assert_called_with(1.0, arrival=(LEVEL_ARRIVAL_TIME, 0.0))
+        self.assertEqual(scene.player.body, spawn)
+        self.assertEqual(scene.elapsed, 0.0)
+        self.assertEqual(mode.time_scale, 0.0)
+        self.assertFalse(scene._queued_actions)
+        self.assertEqual(tuple(scene.held_keys), (s.SDLK_RIGHT,))
+        mode.after_present()
+        self.assertEqual(mode.time_scale, 1.0)
+
     def test_transitions_defer_hooks_and_quit_defers_cleanup(self):
         hooks = Mock()
         play, pause, loading, title = (Mock(spec=Mode) for _ in range(4))

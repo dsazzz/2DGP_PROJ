@@ -95,21 +95,28 @@ def _tile_layer(layer, tileset, base, height, environment):
     return {'image':str(image.resolve()),'tiles':result}
 
 
-def load_ldtk(path, identifier=None):
+def load_ldtk(path, identifier=None, *, preferred=None):
     path = Path(path)
     project = json.loads(path.read_text(encoding='utf-8-sig'))
     levels = list(project.get('levels', ()))
     for world in project.get('worlds', ()):
         levels.extend(world.get('levels', ()))
-    level = next((item for item in levels if identifier is None or item['identifier'] == identifier), None)
+    if identifier is None:
+        level = next((item for item in levels if item['identifier'] == preferred), None)
+        if level is None and levels:
+            level = levels[0]
+    else:
+        level = next((item for item in levels if item['identifier'] == identifier), None)
     if level is None:
         raise ValueError('LDtk: playable level not found')
+    level_identifier = level['identifier']
     if level.get('layerInstances') is None and level.get('externalRelPath'):
         level = json.loads((path.parent / level['externalRelPath']).read_text(encoding='utf-8-sig'))
     width, height = level['pxWid'], level['pxHei']
     data = {key: [] for key in ('floor', 'platforms', 'one_way', 'sources', 'moving',
                                 'disappearing', 'jump_platforms', 'checkpoints', 'sections', 'tile_layers', 'electric')}
-    data.update(size=[width, height])
+    data.update(size=[width, height], identifier=level_identifier,
+                level_identifiers=tuple(item['identifier'] for item in levels))
     tilesets = {item['uid']: item for item in project['defs']['tilesets']}
     definitions = {item['identifier']: item for item in project['defs']['entities']}
     environment = json.loads((ART_ROOT / 'environment/environment.json').read_text(encoding='utf-8'))

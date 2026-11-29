@@ -12,6 +12,9 @@ from game.world.level import load_ldtk
 from game.world.scene import PlayScene
 
 
+LEVEL_ORDER = ('Level_0', 'Level_1', 'Level_2')
+
+
 class GameSession:
     def __init__(self, settings_file=None):
         self.scene = None
@@ -80,10 +83,26 @@ class GameSession:
             scene.view.player.zoom = 1.0 if self.view_mode == 'logical_1920' else .5
             scene.view.remember_positions()
 
-    def load_level(self):
+    def next_level_identifier(self):
+        """현재 레벨 다음에 열 레벨의 이름을 구한다."""
+        if self.scene is None:
+            return None
+        identifier = self.scene.data.get('identifier')
+        available = self.scene.data.get('level_identifiers', LEVEL_ORDER)
+        for current, following in zip(LEVEL_ORDER, LEVEL_ORDER[1:]):
+            if current == identifier:
+                return following if following in available else None
+        return None
+
+    def load_level(self, identifier=None):
         replacement = None
         try:
-            replacement = PlayScene(load_ldtk(ART_ROOT / 'levels/gleam.ldtk'))
+            if identifier is None and self.scene is not None:
+                identifier = self.scene.data.get('identifier')
+            level_data = load_ldtk(ART_ROOT / 'levels/gleam.ldtk', identifier,
+                                   preferred=LEVEL_ORDER[0])
+            level_data['right_edge_exit'] = True
+            replacement = PlayScene(level_data)
             replacement.open()
         except (OSError, ValueError, RuntimeError) as exc:
             if replacement:

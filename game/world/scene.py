@@ -7,6 +7,7 @@ from game.core.display import LOGICAL_SIZE
 from game.core.collision import AABB, first_contact_time
 from game.objects.models import AbsorbSource, DisappearingPlatform, Electric, JumpPlatform, MovingPlatform
 from game.objects.player import ACTION_BUFFER, MOVEMENT, Player
+from game.world.absorb_tutorial import FirstAbsorbTutorial, TUTORIAL_LEVEL
 
 
 HORIZONTAL_KEYS = {s.SDLK_LEFT: -1, s.SDLK_a: -1, s.SDLK_RIGHT: 1, s.SDLK_d: 1}
@@ -19,12 +20,12 @@ class PlayScene:
     def __init__(self, level_data):
         self.data = level_data
         self.bounds = AABB(0, 0, *self.data['size'])
+        self.right_edge_exit = self.data.get('right_edge_exit', False)
         self.floors = tuple(AABB(*area) for area in self.data['floor'])
         self.platforms = tuple(AABB(*area) for area in self.data['platforms'])
-        self.solids = self.floors + self.platforms + (
-            AABB(-32, 0, 32, self.bounds.height),
-            AABB(self.bounds.width, 0, 32, self.bounds.height),
-        )
+        self.solids = self.floors + self.platforms + (AABB(-32, 0, 32, self.bounds.height),)
+        if not self.right_edge_exit:
+            self.solids += (AABB(self.bounds.right, 0, 32, self.bounds.height),)
         self.one_way = tuple(AABB(*area) for area in self.data['one_way'])
         self.electric = Electric(self.data['electric'])
         self.hazards = self.electric.hazards
@@ -36,12 +37,17 @@ class PlayScene:
                                   for obj in self.data['disappearing'])
         self.jump_platforms = tuple(JumpPlatform(AABB(*obj['area']), obj['launch_height'])
                                    for obj in self.data['jump_platforms'])
-        self.exit = AABB(*self.data['exit']) if self.data['exit'] is not None else None
+        exit_area = self.data['exit']
+        self.exit = AABB(*exit_area) if exit_area is not None and not self.right_edge_exit else None
         self.player = Player(*self.data['checkpoints'][0]['spawn'])
         self.camera = Camera(self.bounds, size=LOGICAL_SIZE)
         self.held_keys = {}
         self.view = None
+        self.absorb_tutorial = None
         self.restart(full=True)
+        if level_data.get('identifier') == TUTORIAL_LEVEL and self.sources:
+            self.absorb_tutorial = FirstAbsorbTutorial(
+                self, HORIZONTAL_KEYS.keys() | VERTICAL_KEYS.keys(), JUMP_KEYS)
 
     def open(self):
         # 데이터·물리 검증에는 SDL 리소스를 만들지 않아도 된다.
@@ -63,6 +69,8 @@ class PlayScene:
         return sum(source.consumed for source in self.sources)
 
     def restart(self, *, full=False):
+        if self.absorb_tutorial is not None:
+            self.absorb_tutorial.reset()
         if full:
             self.checkpoint = 0
             self.saved_level = 1
@@ -84,8 +92,10 @@ class PlayScene:
         if self.view is not None:
             self.view.reset()
 
-    def axes(self):
-        return tuple(next((axis[key] for key in reversed(self.held_keys) if key in axis), 0)
+    def axes(self, held_keys=None):
+        if held_keys is None:
+            held_keys = self.held_keys
+        return tuple(next((axis[key] for key in reversed(held_keys) if key in axis), 0)
                      for axis in (HORIZONTAL_KEYS, VERTICAL_KEYS))
 
     def _dash_axes(self, key, following):
@@ -199,6 +209,15 @@ class PlayScene:
         else:
             self._buffer_action(direction)
 
+    def _absorb_area(self, source, direction):
+        """세로 대시에서 옆으로 꺾을 때는 몸이 흡수원 중앙선까지 닿아야 한다."""
+        area = source.area
+        if self.player.dash_vx or not self.player.dash_vy or not direction[0] or direction[1]:
+            return area
+        half = area.height / 2
+        bottom = area.bottom + half if self.player.dash_vy > 0 else area.bottom
+        return AABB(area.left, bottom, area.width, half)
+
     def try_absorb(self, direction):
         active = self.player.dash_left > 0
         if self.player.state == 'DEAD' or not (active or self._absorb_contacts):
@@ -208,7 +227,10 @@ class PlayScene:
             return False
         for source in self.sources:
             recent = self._absorb_contacts.get(source)
-            contact = body if active and source.area.overlaps(body) else recent[1] if recent else None
+            area = self._absorb_area(source, direction)
+            contact = body if active and area.overlaps(body) else None
+            if contact is None and recent and area.overlaps(recent[1]):
+                contact = recent[1]
             if contact is not None and source.try_absorb(contact):
                 self._pending_action = None
                 self._clear_absorb_input()
@@ -266,7 +288,8 @@ class PlayScene:
         if horizon > 0:
             hit = first_contact_time(
                 self.player.body, self.player.dash_vx * horizon, self.player.dash_vy * horizon,
-                (source.area for source in self.sources if not source.consumed),
+                (self._absorb_area(source, self._absorb_direction)
+                 for source in self.sources if not source.consumed),
             )
             if hit is not None and hit < 1:
                 contact_dt = horizon * (hit + (1 - hit) * 1e-6)
@@ -286,6 +309,8 @@ class PlayScene:
         self._absorb_input_left = max(0.0, self._absorb_input_left - dt)
         self.player.update(dt, self.solids, one_way=self.active_one_way,
                            hazards=self.hazards, death_y=-32, moving_platforms=self.moving)
+        for platform in self.moving:
+            platform.trigger(self.player)
         self._update_absorb_contacts(dt)
         if self._absorb_input_left > 0:
             self.try_absorb(self._absorb_direction)
@@ -313,16 +338,21 @@ class PlayScene:
                     self.saved_level = self.player.speed_level
                     self.saved_sources = tuple(source.consumed for source in self.sources)
                     self.checkpoint_flash = 1.5
-            if self.exit is not None and self.player.body.overlaps(self.exit):
-                self.complete = True
-                self._clear_input()
-                self.player.set_move_direction(0)
+        if self.right_edge_exit and self.player.x >= self.bounds.right:
+            body = self.player.body
+            self.complete = (body.left >= self.bounds.right and body.top > self.bounds.bottom
+                             and body.bottom < self.bounds.top)
+        elif self.exit is not None and self.player.grounded:
+            self.complete = self.player.body.overlaps(self.exit)
+        if self.complete:
+            self._clear_input()
+            self.player.set_move_direction(0)
         if not self.complete:
             self._start_buffered_action()
         self.camera.follow(self.player.x, self.player.y + self.player.body_height / 2, dt)
 
-    def draw(self, alpha=1.0):
-        self.view.draw(1.0 if self.paused or self.complete else alpha)
+    def draw(self, alpha=1.0, *, arrival=None):
+        self.view.draw(1.0 if self.paused or self.complete else alpha, arrival=arrival)
 
     def close(self):
         if self.view is not None:

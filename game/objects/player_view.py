@@ -30,6 +30,18 @@ class Animation:
     def frame(self):
         return self.data['frames'][self.clip['frames'][self.index]]
 
+    def frame_at(self, name, age):
+        clip = self.data['clips'][name]
+        durations = clip['duration_ms']
+        elapsed = age * 1000
+        if clip['loop']:
+            elapsed %= sum(durations)
+        for index, duration in enumerate(durations):
+            if elapsed < duration:
+                return self.data['frames'][clip['frames'][index]]
+            elapsed -= duration
+        return self.data['frames'][clip['frames'][-1]]
+
     def select(self, name):
         self.name, self.index, self.elapsed = name, 0, 0.0
 
@@ -76,6 +88,18 @@ class PlayerView:
             dx, dy = recoil_offset(self.player.death_elapsed, self.player.death_direction)
             x, y = x + dx, y + dy
         return x, y
+
+    @property
+    def sprite_size(self):
+        width, height = self.data['cell_size']
+        return width * self.zoom, height * self.zoom
+
+    @property
+    def right_overhang(self):
+        """오른쪽을 볼 때 발 기준점부터 발광 셀의 오른쪽 끝까지의 거리."""
+        width = self.data['cell_size'][0]
+        anchor = self.data['anchor_px'][0]
+        return (width / 2 - anchor + max(width, self.glow['cell_size']) / 2) * self.zoom
 
     def reset(self):
         self._close_effects()
@@ -232,7 +256,7 @@ class PlayerView:
                     })
         self.samples[:] = [sample for sample in self.samples if self.elapsed - sample['time'] < .2]
 
-    def draw(self, offset=(0, 0), *, motion_offset=(0, 0)):
+    def draw(self, offset=(0, 0), *, motion_offset=(0, 0), run_age=None):
         self._sync_appearance()
         if (self._state_revision != self.player.state_revision
                 or self._reset_revision != self.player.reset_revision):
@@ -256,7 +280,7 @@ class PlayerView:
                 self.trail.prerender()
             self.trail.draw(x, y, scale=self.zoom * 2, flip=self.flip,
                             angle=-self.effect_angle if self.flip else self.effect_angle, layer='back')
-        frame = self.animation.frame
+        frame = self.animation.frame if run_age is None else self.animation.frame_at('run', run_age)
         width, height = self.data['cell_size']
         anchor_x, anchor_y = self.data['anchor_px']
         offset_x = (width / 2 - anchor_x) * self.zoom
@@ -271,7 +295,7 @@ class PlayerView:
             glow_left, glow_bottom, cell, cell, 0, flip, cx, cy, cell * self.zoom, cell * self.zoom,
         )
         draw_clip(self.image,
-            *frame['pico2d_clip_rect'], 0, flip, cx, cy, width * self.zoom, height * self.zoom,
+            *frame['pico2d_clip_rect'], 0, flip, cx, cy, *self.sprite_size,
         )
         if self.player.state == 'DEAD':
             self.death_effect.draw(self.death_origin[0] - offset[0], self.death_origin[1] - offset[1],
