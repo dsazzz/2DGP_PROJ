@@ -122,9 +122,10 @@ class Player:
             dx = self.facing
         if dx:
             self.facing = 1 if dx > 0 else -1
-        self.dash_left = DASH_DURATION
+        self.dash_left = DASH_DURATION / self.speed_multiplier
+        speed = DASH_SPEED * self.speed_multiplier
         length = math.hypot(dx, dy)
-        self.dash_vx, self.dash_vy = dx / length * DASH_SPEED, dy / length * DASH_SPEED
+        self.dash_vx, self.dash_vy = dx / length * speed, dy / length * speed
         if consume_charge:
             self.dashes = max(0, self.dashes - 1)
         self.coyote_left = self.jump_buffer_left = self.var_jump_left = 0.0

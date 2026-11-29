@@ -153,6 +153,7 @@ class MainLoop(unittest.TestCase):
                 self.assertTrue(tutorial.source.consumed)
                 dash = player.dash_vx, player.dash_vy
                 self.assertEqual(tuple((v > 0) - (v < 0) for v in dash), heading)
+                self.assertAlmostEqual((dash[0] ** 2 + dash[1] ** 2) ** .5, 600 * 330 / 270)
 
     def test_second_campaign_level_treats_unavailable_third_as_final(self):
         with TemporaryDirectory() as folder, patch.object(PlayScene, 'open'):

@@ -234,8 +234,8 @@ class PlayScene:
             if contact is not None and source.try_absorb(contact):
                 self._pending_action = None
                 self._clear_absorb_input()
-                self.player.redirect_dash(*direction, recent_contact=recent is not None)
                 self.player.increase_speed_level()
+                self.player.redirect_dash(*direction, recent_contact=recent is not None)
                 if self.view is not None:
                     self.view.player.play_absorb_effect()
                 return True

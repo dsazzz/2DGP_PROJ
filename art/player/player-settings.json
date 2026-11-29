@@ -1,6 +1,6 @@
 {
   "movement": {
-    "move_speeds": [270, 300, 330, 360, 390, 420, 450, 480, 510, 540],
+    "move_speeds": [270, 330, 390],
     "run_accel": 6000,
     "run_reduce": 1200,
     "air_mult": 0.8,
