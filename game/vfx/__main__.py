@@ -41,7 +41,7 @@ def main():
     try:
         actor = p.load_image(str(root / 'art/player/player-atlas.png'))
         terrain = p.load_image(str(root / 'art/environment/terrain/terrain.png'))
-        orb = p.load_image(str(root / 'art/previews/dash-orb.png'))
+        orb = p.load_image(str(root / 'art/environment/objects/dash-orb.png'))
         font_path = Path(p.__file__).resolve().parent / 'data/NanumBarunGothic.ttf'
         if not font_path.exists():
             fonts = list(font_path.parent.glob('*.ttf'))

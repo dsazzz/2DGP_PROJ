@@ -18,6 +18,7 @@ from game.core.paths import ART_ROOT
 from game.objects.player_view import PlayerView
 from game.core.rendering import draw_clip
 from game.vfx.pico import PicoEffect
+from game.vfx.sparkles import AbsorbBurst
 from game.core.display import LOGICAL_SIZE, DEFAULT_VIEW_MODE, VIEW_SIZES
 
 
@@ -35,7 +36,8 @@ class WorldView:
             effect = PicoEffect('absorbBoost', stage=stage)
             effect.prerender()
         orb = self.image('objects/dash-orb-fx.png') if scene.sources else None
-        self.object_views = tuple(AbsorbSourceView(obj, orb) for obj in scene.sources)
+        self.absorb_burst = AbsorbBurst() if scene.sources else None
+        self.object_views = tuple(AbsorbSourceView(obj, orb, burst=self.absorb_burst) for obj in scene.sources)
         visuals = scene.data['visuals']
         self.object_views += tuple(
             view(obj, visual=visual, images=self.images)
@@ -56,6 +58,8 @@ class WorldView:
         self.tiles = TerrainView(scene.data['tile_layers'])
         try:
             self.tiles.preload()
+            if self.absorb_burst is not None:
+                self.absorb_burst.preload()
         except Exception:
             self.close()
             raise
@@ -141,12 +145,6 @@ class WorldView:
             size = 2 + index % 2
             self.rect(px - 2, py - 2, size + 4, size + 4, (255, 170, 64, round(37 * focus)))
             self.rect(px, py, size, size, (255, 223, 138, round(190 * focus)))
-        if tutorial.phase == 'redirect':
-            orb = tutorial.source.area
-            flash = max(0.0, (tutorial.focus - .35) / .65)
-            ox, oy = camera.to_screen(orb.left + orb.width / 2, orb.bottom + orb.height / 2)
-            self.rect(ox - 24, oy - 1, 49, 3, (255, 207, 103, round(240 * flash)))
-            self.rect(ox - 1, oy - 16, 3, 33, (255, 231, 163, round(200 * flash)))
 
     def world(self, alpha=1.0, *, arrival=None):
         scene = self.scene
@@ -155,6 +153,7 @@ class WorldView:
         viewport = camera.view
         tutorial = scene.absorb_tutorial
         lit_source = None
+        absorb_bursts = []
         s.SDL_SetRenderDrawBlendMode(canvas.renderer, s.SDL_BLENDMODE_BLEND)
         s.SDL_SetRenderDrawColor(canvas.renderer, 16, 13, 26, 255)
         s.SDL_RenderClear(canvas.renderer)
@@ -184,6 +183,10 @@ class WorldView:
                     self.asset('exit_open', x, y)
         for view in self.object_views:
             obj = getattr(view, 'source', getattr(view, 'platform', None))
+            if isinstance(view, AbsorbSourceView) and obj.consumed:
+                if view.vanish_left > 0 and viewport.overlaps(view.draw_area):
+                    absorb_bursts.append(view)
+                continue
             visual = getattr(view, 'visual', None)
             bounds = AABB(*visual['rect']) if visual else obj.area
             draw_offset = offset
@@ -213,6 +216,8 @@ class WorldView:
             start_x = camera.x - self.player.right_overhang
             shift = (start_x - scene.player.x) * remaining ** 1.3
             self.player.draw(offset, motion_offset=(shift, 0), run_age=run_age)
+        for view in absorb_bursts:
+            view.draw(offset)
         if tutorial is not None and tutorial.framing:
             bar_height = 21 * tutorial.framing ** 2 * (3 - 2 * tutorial.framing)
             self.rect(0, 0, camera.width, bar_height, (5, 4, 10, 240))
@@ -252,6 +257,8 @@ class WorldView:
         self.player.close()
         self.electric_view.close()
         self.tiles.close()
+        if self.absorb_burst is not None:
+            self.absorb_burst.close()
         for view in self.object_views + self.platform_views:
             view.close()
         self.images.clear()

@@ -38,6 +38,12 @@
       "source": "art/sources/absorb-light/generated.png",
       "sha256": "121594d26300b6bbbc358ec40e7488bf2513c69c4bb6570dbcc9bef21036c3af"
     },
+    "dash_orb": {
+      "image": "objects/dash-orb.png",
+      "size": [128, 128],
+      "art_source": "existing",
+      "sha256": "7ef31b6fb9182ebd392a5dbd599f3bb4fc35fa985d47ca777db3bdb9a1b2d390"
+    },
     "platforms": {
       "image": "objects/platforms.png",
       "size": [
