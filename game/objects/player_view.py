@@ -141,6 +141,10 @@ class PlayerView:
                 PicoEffect('dashTrail', stage=stage, grounded=grounded).prerender()
         self._effects_preloaded = True
 
+    @property
+    def sparkles_active(self):
+        return self.sparkles is not None and self.sparkles.effect is not None
+
     def play_absorb_effect(self):
         if self.player.state == 'DEAD':
             return

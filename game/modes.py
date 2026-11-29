@@ -48,7 +48,7 @@ class Mode:
         pass
 
     def advance_frame(self, dt):
-        pass
+        self.session.audio.music.advance(dt)
 
     def draw(self, alpha):
         pass
@@ -59,6 +59,7 @@ class Mode:
 
 class TitleMode(Mode):
     def enter(self):
+        self.session.audio.music.stop()
         folder = ART_ROOT / 'environment/backgrounds'
         self.sleep = p.load_image(str(folder / 'title-sleep.png'))
         self.awake = p.load_image(str(folder / 'title-awake.png'))
@@ -146,19 +147,28 @@ class PlayMode(WorldMode):
         super().__init__(session)
         self.scene = scene
         self._arrival_age = 0.0 if run_in else None
+        self._starlight_revision = scene.player.reset_revision
 
     def enter(self):
         self.session.scene = self.scene
+        self.session.play_level_music(self.scene.data.get('identifier'))
         if self.scene.view is not None:
             self.session.apply_view()
         super().enter()
 
     def pause(self):
         self._set_paused(True)
+        self.session.audio.set_starlight_paused(True)
         if self.scene.absorb_tutorial is not None:
             self.scene.absorb_tutorial.pause()
 
+    def resume(self):
+        super().resume()
+        if not self._starlight_interrupted():
+            self.session.audio.set_starlight_paused(False)
+
     def exit(self):
+        self.session.audio.stop_starlight()
         self.scene.close()
         self.session.scene = None
 
@@ -171,7 +181,7 @@ class PlayMode(WorldMode):
             if key in (s.SDLK_p, s.SDLK_ESCAPE, s.SDLK_F5) or lost_focus:
                 self._handle_scene_events(events[:i])
                 if key in (s.SDLK_p, s.SDLK_ESCAPE):
-                    session.menu.play_sound('back')
+                    session.audio.play_menu_sound('back')
                 if key == s.SDLK_F5:
                     framework.push_mode(LoadingMode(session, self))
                 else:
@@ -204,12 +214,24 @@ class PlayMode(WorldMode):
         return 1.0 if tutorial is None else tutorial.time_scale
 
     def advance_frame(self, dt):
+        super().advance_frame(dt)
         if self._arrival_age is not None:
             self._arrival_age = min(LEVEL_ARRIVAL_TIME, self._arrival_age + dt)
             return
+        if not self._starlight_interrupted():
+            view = self.scene.view
+            self.session.audio.update_starlight(view is not None and view.player.sparkles_active, dt)
         tutorial = self.scene.absorb_tutorial
         if tutorial is not None:
             tutorial.advance_frame(dt)
+
+    def _starlight_interrupted(self):
+        player = self.scene.player
+        interrupted = player.state == 'DEAD' or player.reset_revision != self._starlight_revision
+        if interrupted:
+            self._starlight_revision = player.reset_revision
+            self.session.audio.stop_starlight()
+        return interrupted
 
     def update(self, dt):
         scene = self.session.scene
@@ -217,7 +239,9 @@ class PlayMode(WorldMode):
             scene.update(dt)
         else:
             scene.absorb_tutorial.update(dt)
+        self._starlight_interrupted()
         if scene.complete:
+            self.session.audio.stop_starlight()
             identifier = self.session.next_level_identifier()
             if identifier is not None:
                 framework.push_mode(LoadingMode(self.session, self, identifier=identifier))
@@ -269,10 +293,10 @@ class PauseMode(WorldMode):
                     framework.push_mode(LoadingMode(session, self))
                     return
                 if key == s.SDLK_p:
-                    session.menu.play_sound('back')
+                    session.audio.play_menu_sound('back')
                     action = 'play'
                 else:
-                    session.menu.play_sound('confirm')
+                    session.audio.play_menu_sound('confirm')
                     action = 'restart'
             else:
                 action = session.menu.handle(key, session, paused=True)

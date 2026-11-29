@@ -1,9 +1,7 @@
 """게임 세션의 장면과 공용 설정을 관리한다."""
 import json
 
-from pico2d import pico2d as canvas
-from sdl2 import sdlmixer
-
+from game.core.audio import GameAudio
 from game.core.camera import Camera
 from game.core.display import DEFAULT_VIEW_MODE, VIEW_SIZES, set_fullscreen
 from game.core.paths import ART_ROOT, PROJECT_ROOT
@@ -12,7 +10,10 @@ from game.world.level import load_ldtk
 from game.world.scene import PlayScene
 
 
+
 LEVEL_ORDER = ('Level_0', 'Level_1', 'Level_2')
+LEVEL_MUSIC = dict.fromkeys(LEVEL_ORDER, 'Sirens_in_Darkness_Rain_Reduced_V3.wav')
+ABSORB_SOUND_STEPS = 4
 
 
 class GameSession:
@@ -36,19 +37,17 @@ class GameSession:
         except (OSError, ValueError):
             pass
         self.menu = Menu()
-
-    def apply_volume(self):
-        if canvas.audio_on and sdlmixer.Mix_QuerySpec(None, None, None):
-            master = self.volumes['master'] * 128 / 10000
-            sdlmixer.Mix_VolumeMusic(round(master * self.volumes['music']))
-            sdlmixer.Mix_Volume(-1, round(master * self.volumes['effects']))
+        self.audio = GameAudio()
 
     def apply_settings(self):
         if self.fullscreen and not set_fullscreen(True):
             self.fullscreen = False
             self.settings_notice = '1920×1080 전체화면을 사용할 수 없습니다.'
-        self.apply_volume()
-        self.menu.load_sounds()
+        self.audio.set_volume(**self.volumes)
+        self.audio.load_sounds(ABSORB_SOUND_STEPS)
+
+    def play_absorb_sound(self, chain):
+        self.audio.play_absorb_sound(min(chain, ABSORB_SOUND_STEPS))
 
     def change_setting(self, key, direction):
         self.settings_notice = ''
@@ -62,7 +61,7 @@ class GameSession:
             if volume == self.volumes[key]:
                 return False
             self.volumes[key] = volume
-            self.apply_volume()
+            self.audio.set_volume(**self.volumes)
         try:
             self.settings_file.parent.mkdir(parents=True, exist_ok=True)
             temp = self.settings_file.with_suffix('.tmp')
@@ -94,6 +93,11 @@ class GameSession:
                 return following if following in available else None
         return None
 
+    def play_level_music(self, identifier):
+        track = LEVEL_MUSIC.get(identifier)
+        if track is not None:
+            self.audio.select_music(track)
+
     def load_level(self, identifier=None):
         replacement = None
         try:
@@ -102,7 +106,7 @@ class GameSession:
             level_data = load_ldtk(ART_ROOT / 'levels/gleam.ldtk', identifier,
                                    preferred=LEVEL_ORDER[0])
             level_data['right_edge_exit'] = True
-            replacement = PlayScene(level_data)
+            replacement = PlayScene(level_data, play_absorb_sound=self.play_absorb_sound)
             replacement.open()
         except (OSError, ValueError, RuntimeError) as exc:
             if replacement:
@@ -112,4 +116,5 @@ class GameSession:
         return replacement
 
     def close(self):
+        self.audio.close()
         self.menu.close()

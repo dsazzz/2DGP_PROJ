@@ -17,8 +17,9 @@ JUMP_KEYS = (s.SDLK_SPACE, s.SDLK_z)
 
 
 class PlayScene:
-    def __init__(self, level_data):
+    def __init__(self, level_data, *, play_absorb_sound=None):
         self.data = level_data
+        self.play_absorb_sound = play_absorb_sound
         self.bounds = AABB(0, 0, *self.data['size'])
         self.right_edge_exit = self.data.get('right_edge_exit', False)
         self.floors = tuple(AABB(*area) for area in self.data['floor'])
@@ -236,6 +237,8 @@ class PlayScene:
                 self._clear_absorb_input()
                 self.player.increase_speed_level()
                 self.player.redirect_dash(*direction, recent_contact=recent is not None)
+                if self.play_absorb_sound is not None:
+                    self.play_absorb_sound(self.player.absorb_chain)
                 if self.view is not None:
                     self.view.player.play_absorb_effect()
                 return True

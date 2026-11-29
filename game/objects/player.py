@@ -75,6 +75,7 @@ class Player:
         self.facing = 1
         self.grounded = self.can_jump = True
         self.dashes = MOVEMENT['dash_charges']
+        self.absorb_chain = 0
         self.dash_left = self.dash_vx = self.dash_vy = 0.0
         self.jump_age, self.land_left = 10.0, 0.0
         self.death_elapsed = 0.0
@@ -98,6 +99,7 @@ class Player:
         self.vx = self.vy = 0.0
         self.set_vertical_input()
         self.coyote_left = self.jump_buffer_left = 0.0
+        self.absorb_chain = 0
         self.dash_left = self.dash_vx = self.dash_vy = self.land_left = 0.0
         self.can_jump = self.grounded = False
         self.contact = MoveResult(self.body)
@@ -114,6 +116,7 @@ class Player:
             if self.jump_held:
                 self.var_jump_left = VAR_JUMP_TIME / self.speed_multiplier
         self.grounded = self.can_jump = False
+        self.absorb_chain = 0
         self.dash_left = self.land_left = 0.0
         self.jump_age = 0.0
 
@@ -128,6 +131,9 @@ class Player:
         self.dash_vx, self.dash_vy = dx / length * speed, dy / length * speed
         if consume_charge:
             self.dashes = max(0, self.dashes - 1)
+            self.absorb_chain = 0
+        else:
+            self.absorb_chain += 1
         self.coyote_left = self.jump_buffer_left = self.var_jump_left = 0.0
         self.can_jump = True
         self.vx = self.vy = self.land_left = 0.0

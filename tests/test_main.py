@@ -8,18 +8,134 @@ from unittest.mock import Mock, call, patch
 import pico2d as p
 from pico2d import pico2d as canvas
 import sdl2 as s
-from sdl2 import sdlttf
+from sdl2 import sdlmixer, sdlttf
 
 from game import main as entry
 from game import session as game_session
 from game.core import framework
+from game.core.audio import ABSORB_CHANNEL, STARLIGHT_CHANNEL, STARLIGHT_FADE_TIME, STARLIGHT_RECOVER_TIME
 from game.core.loop import FIXED_DT, PHYSICS_HZ, FixedStep
+from game.core.music import MUSIC_FADE_TIME
 from game.modes import LEVEL_ARRIVAL_TIME, EndingMode, LoadingMode, Mode, PauseMode, PlayMode, TitleMode
 from game.world.absorb_tutorial import TUTORIAL_LEVEL
 from game.world.scene import PlayScene
 
 
 class MainLoop(unittest.TestCase):
+    def test_level_music_keeps_a_shared_track_and_fades_a_different_track(self):
+        with TemporaryDirectory() as folder, \
+             patch.object(canvas, 'audio_on', True), \
+             patch.object(sdlmixer, 'Mix_QuerySpec', return_value=1), \
+             patch.object(sdlmixer, 'Mix_LoadMUS', side_effect=['sirens', 'alternate']) as load, \
+             patch.object(sdlmixer, 'Mix_PlayMusic', return_value=0) as play, \
+             patch.object(sdlmixer, 'Mix_VolumeMusic') as volume, \
+             patch.object(sdlmixer, 'Mix_HaltMusic') as halt, \
+             patch.object(sdlmixer, 'Mix_FreeMusic') as free, \
+             patch.dict(game_session.LEVEL_MUSIC, Level_3='alternate.wav'):
+            session = game_session.GameSession(Path(folder) / 'settings.json')
+            try:
+                session.audio.music.set_volume(64)
+                for identifier in ('Level_0', 'Level_0', 'Level_1', 'Level_2'):
+                    session.play_level_music(identifier)
+                play.assert_called_once_with('sirens', -1)
+                self.assertEqual(load.call_count, 1)
+                halt.assert_not_called()
+
+                session.play_level_music('Level_3')
+                session.play_level_music('Level_3')
+                paused = PauseMode(session)
+                paused.advance_frame(MUSIC_FADE_TIME / 2)
+                volume.assert_called_with(32)
+                halt.assert_not_called()
+                paused.advance_frame(MUSIC_FADE_TIME / 2)
+                halt.assert_called_once_with()
+                play.assert_called_with('alternate', -1)
+                volume.assert_called_with(0)
+                free.assert_called_once_with('sirens')
+
+                paused.advance_frame(MUSIC_FADE_TIME / 2)
+                volume.assert_called_with(32)
+                session.audio.music.set_volume(80)
+                volume.assert_called_with(40)
+                paused.advance_frame(MUSIC_FADE_TIME / 2)
+                volume.assert_called_with(80)
+                self.assertEqual(load.call_count, 2)
+            finally:
+                session.close()
+            free.assert_called_with('alternate')
+
+    def test_starlight_fades_and_recovers_on_the_same_playing_channel(self):
+        channel = STARLIGHT_CHANNEL
+        fade_time = STARLIGHT_FADE_TIME
+        with TemporaryDirectory() as folder, \
+             patch.object(canvas, 'audio_on', False), \
+             patch.object(sdlmixer, 'Mix_PlayChannel', return_value=channel) as play, \
+             patch.object(sdlmixer, 'Mix_Volume') as volume, \
+             patch.object(sdlmixer, 'Mix_HaltChannel') as halt:
+            session = game_session.GameSession(Path(folder) / 'settings.json')
+            audio = session.audio
+            audio._sounds['absorb_starlight'] = Mock(wav='starlight')
+            audio.set_volume(master=50, music=100, effects=75)
+
+            session.play_absorb_sound(1)
+            session.play_absorb_sound(2)
+            play.assert_called_once_with(channel, 'starlight', -1)
+            volume.assert_called_once_with(channel, 48)
+
+            audio.update_starlight(False, fade_time / 2)
+            volume.assert_called_with(channel, 24)
+            halt.assert_not_called()
+            session.play_absorb_sound(3)
+            audio.update_starlight(True, STARLIGHT_RECOVER_TIME)
+            volume.assert_called_with(channel, 48)
+            play.assert_called_once_with(channel, 'starlight', -1)
+            halt.assert_not_called()
+
+            audio.update_starlight(False, fade_time / 2)
+            halt.assert_not_called()
+            audio.update_starlight(False, fade_time / 2)
+            halt.assert_called_once_with(channel)
+            audio.update_starlight(False, fade_time)
+            halt.assert_called_once_with(channel)
+            session.play_absorb_sound(1)
+            self.assertEqual(play.call_args_list, [call(channel, 'starlight', -1)] * 2)
+            session.close()
+
+    def test_absorb_sound_steps_follow_dash_chain(self):
+        from tests.fixtures import empty_level
+
+        data = empty_level()
+        data.update(size=[1200, 540], floor=[[0, 0, 1200, 16]],
+                    checkpoints=[{'spawn': [32, 16], 'terminal': None}],
+                    sources=[[x, 26, 28, 28] for x in (100, 180, 260, 340, 420, 500, 750)])
+        with TemporaryDirectory() as folder, patch.object(sdlmixer, 'Mix_PlayChannel') as play:
+            session = game_session.GameSession(Path(folder) / 'settings.json')
+            session.audio._sounds.update({f'absorb_{step}': Mock(wav=step) for step in range(1, 5)})
+            scene = PlayScene(data, play_absorb_sound=session.play_absorb_sound)
+
+            self.assertFalse(scene.try_absorb((1, 0)))
+            self.assertTrue(scene.player.dash(1, 0))
+            for _ in range(120):
+                if scene.try_absorb((1, 0)):
+                    self.assertEqual(scene.player.speed_level, min(1 + scene.absorbed, 3))
+                scene.update(FIXED_DT)
+                if scene.absorbed == 6:
+                    break
+            self.assertEqual(scene.player.absorb_chain, 6)
+
+            for _ in range(60):
+                scene.update(FIXED_DT)
+            self.assertFalse(scene.try_absorb((1, 0)))
+            self.assertTrue(scene.player.dash(1, 0))
+            for _ in range(60):
+                scene.try_absorb((1, 0))
+                scene.update(FIXED_DT)
+                if scene.absorbed == 7:
+                    break
+            self.assertEqual(scene.player.absorb_chain, 1)
+            self.assertEqual(play.call_args_list,
+                             [call(ABSORB_CHANNEL, step, 0) for step in (1, 2, 3, 4, 4, 4, 1)])
+
     def test_first_absorb_teaches_redirect_and_recovered_jump(self):
         from tests.fixtures import empty_level
 
@@ -358,8 +474,8 @@ class MainLoop(unittest.TestCase):
             sdlttf.TTF_Quit()
             s.SDL_QuitSubSystem(s.SDL_INIT_EVENTS)
 
-        def make_scene(data):
-            scene = PlayScene(data)
+        def make_scene(data, **kwargs):
+            scene = PlayScene(data, **kwargs)
             scene.close = Mock(wraps=scene.close)
             scenes.append(scene)
             return scene

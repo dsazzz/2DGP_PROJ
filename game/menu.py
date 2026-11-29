@@ -7,10 +7,10 @@ import numpy as np
 import pico2d as p
 from pico2d import pico2d as canvas
 import sdl2 as s
-from sdl2 import sdlmixer, sdlttf
+from sdl2 import sdlttf
 
 from game.core.display import LOGICAL_SIZE, WINDOW_SIZE
-from game.core.paths import ART_ROOT, SOUND_ROOT
+from game.core.paths import ART_ROOT
 
 
 SETTINGS = (('fullscreen', '화면 모드'), ('master', '전체 음량'),
@@ -21,7 +21,6 @@ PAUSE_ITEMS = (('play', '계속하기'), ('restart', '재시작'),
 PAUSE_ACTIONS = tuple(action for action, _ in PAUSE_ITEMS)
 TEXT = (246, 246, 246)
 SELECTED = (255, 223, 151)
-MENU_CHANNEL = 0
 
 
 def label_glow(surface):
@@ -62,7 +61,6 @@ def label_glow(surface):
 class Menu:
     def __init__(self):
         self.labels = {}
-        self.sounds = {}
         self.cursor = None
         self.pause_background = None
         self.reset()
@@ -71,46 +69,28 @@ class Menu:
         self.selected = 0
         self.settings = False
 
-    def load_sounds(self):
-        if not (canvas.audio_on and sdlmixer.Mix_QuerySpec(None, None, None)):
-            return
-        for cue in ('move', 'confirm', 'back'):
-            path = SOUND_ROOT / f'ui_{cue}.wav'
-            try:
-                self.sounds[cue] = p.load_wav(str(path))
-            except OSError:
-                print(f'메뉴 효과음을 열 수 없습니다. {path}', flush=True)
-        if self.sounds:
-            sdlmixer.Mix_ReserveChannels(MENU_CHANNEL + 1)
-
-    def play_sound(self, cue):
-        sound = self.sounds.get(cue)
-        if sound is not None:
-            # 새 입력 소리가 앞선 메뉴 소리를 이어받는다.
-            sdlmixer.Mix_PlayChannel(MENU_CHANNEL, sound.wav, 0)
-
     def handle(self, key, game, *, paused=False):
         actions = PAUSE_ACTIONS if paused else TITLE_ACTIONS
         if key in (s.SDLK_UP, s.SDLK_DOWN):
             count = len(SETTINGS) + 1 if self.settings else len(actions)
             direction = 1 if key == s.SDLK_DOWN else -1
             self.selected = (self.selected + direction) % count
-            self.play_sound('move')
+            game.audio.play_menu_sound('move')
         elif self.settings:
             if key == s.SDLK_ESCAPE or (key == s.SDLK_RETURN and self.selected == len(SETTINGS)):
                 self.settings, self.selected = False, actions.index('settings')
-                self.play_sound('back')
+                game.audio.play_menu_sound('back')
             elif key in (s.SDLK_LEFT, s.SDLK_RIGHT, s.SDLK_RETURN) and self.selected < len(SETTINGS):
                 if game.change_setting(SETTINGS[self.selected][0], -1 if key == s.SDLK_LEFT else 1):
-                    self.play_sound('confirm' if key == s.SDLK_RETURN else 'move')
+                    game.audio.play_menu_sound('confirm' if key == s.SDLK_RETURN else 'move')
         elif key == s.SDLK_ESCAPE:
             if paused:
-                self.play_sound('back')
+                game.audio.play_menu_sound('back')
             return 'play' if paused else 'quit'
         elif key == s.SDLK_RETURN:
             action = actions[self.selected]
             if action != 'quit':
-                self.play_sound('confirm')
+                game.audio.play_menu_sound('confirm')
             if action == 'settings':
                 self.settings, self.selected = True, 0
             else:
@@ -228,8 +208,5 @@ class Menu:
             canvas.canvas_width, canvas.canvas_height = LOGICAL_SIZE
 
     def close(self):
-        if self.sounds:
-            sdlmixer.Mix_HaltChannel(MENU_CHANNEL)
-            self.sounds.clear()
         self.labels.clear()
         self.cursor = self.pause_background = None
