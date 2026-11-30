@@ -146,7 +146,7 @@ class FirstAbsorbTutorial:
         elif self.phase == 'jump':
             if player.jump_age >= JUMP_BEFORE_DASH:
                 scene.held_keys.pop(s.SDLK_SPACE, None)
-                self._press(s.SDLK_x)
+                self._press(s.SDLK_LSHIFT)
                 self.phase = 'dash'
             else:
                 scene.held_keys[s.SDLK_SPACE] = None

@@ -6,14 +6,13 @@ from pico2d import pico2d as canvas
 import sdl2 as s
 
 from game.core import framework
-from game.core.display import LOGICAL_SIZE, VIEW_SIZES, WINDOW_SIZE
+from game.core.display import LOGICAL_SIZE, WINDOW_SIZE
 from game.core.paths import ART_ROOT
-from game.world.constellation import CONSTELLATION_LEVEL, FINALE_TIME
+from game.world.constellation import FINALE_TIME
 from game.world.scene import HORIZONTAL_KEYS, VERTICAL_KEYS
 
 
 TITLE_ITEMS = ('게임 시작', '환경 설정', '게임 종료')
-VIEW_KEYS = dict(zip((s.SDLK_F6, s.SDLK_F7, s.SDLK_F8, s.SDLK_F9, s.SDLK_F10), VIEW_SIZES))
 LEVEL_ARRIVAL_TIME = .48
 ENDING_FADE_OUT_TIME = 1.25
 ENDING_FADE_IN_TIME = 1.7
@@ -92,9 +91,6 @@ class TitleMode(Mode):
             key = pressed_key(event)
             if key is None:
                 continue
-            if key == s.SDLK_F4:
-                framework.push_mode(LoadingMode(self.session, self, identifier=CONSTELLATION_LEVEL))
-                return
             action = self.session.menu.handle(key, self.session)
             if action == 'start':
                 self.wake_start = perf_counter()
@@ -172,8 +168,6 @@ class PlayMode(WorldMode):
     def enter(self):
         self.session.scene = self.scene
         self.session.play_level_music(self.scene.data.get('identifier'))
-        if self.scene.view is not None:
-            self.session.apply_view()
         super().enter()
 
     def pause(self):
@@ -200,19 +194,12 @@ class PlayMode(WorldMode):
             key = pressed_key(event)
             lost_focus = (event.type == s.SDL_WINDOWEVENT
                           and event.window.event == s.SDL_WINDOWEVENT_FOCUS_LOST)
-            if key in (s.SDLK_p, s.SDLK_ESCAPE, s.SDLK_F4, s.SDLK_F5) or lost_focus:
+            if key in (s.SDLK_p, s.SDLK_ESCAPE) or lost_focus:
                 self._handle_scene_events(events[:i])
                 if key in (s.SDLK_p, s.SDLK_ESCAPE):
                     session.audio.play_menu_sound('back')
-                if key in (s.SDLK_F4, s.SDLK_F5):
-                    identifier = CONSTELLATION_LEVEL if key == s.SDLK_F4 else None
-                    framework.push_mode(LoadingMode(session, self, identifier=identifier))
-                else:
-                    framework.push_mode(PauseMode(session))
+                framework.push_mode(PauseMode(session))
                 return
-            if key in VIEW_KEYS:
-                session.view_mode = VIEW_KEYS[key]
-                session.apply_view()
         self._handle_scene_events(events)
 
     def _handle_scene_events(self, events):
@@ -349,10 +336,7 @@ class PauseMode(WorldMode):
             key = pressed_key(event)
             if key is None:
                 continue
-            if not session.menu.settings and key in (s.SDLK_p, s.SDLK_r, s.SDLK_F5):
-                if key == s.SDLK_F5:
-                    framework.push_mode(LoadingMode(session, self))
-                    return
+            if not session.menu.settings and key in (s.SDLK_p, s.SDLK_r):
                 if key == s.SDLK_p:
                     session.audio.play_menu_sound('back')
                     action = 'play'
@@ -386,7 +370,7 @@ class LoadingMode(WorldMode):
     def enter(self):
         super().enter()
         # 타이틀과 엔딩에서는 직전에 제출한 화면 위에서 로딩한다.
-        if self.previous is None or isinstance(self.previous, (TitleMode, EndingMode)):
+        if self.previous is None or isinstance(self.previous, EndingMode):
             self._load()
 
     def after_present(self):
@@ -402,7 +386,7 @@ class LoadingMode(WorldMode):
             framework.request_quit()
         else:
             framework.pop_mode()
-            if not isinstance(self.previous, (PauseMode, TitleMode, EndingMode)):
+            if not isinstance(self.previous, EndingMode):
                 framework.push_mode(PauseMode(session))
 
 
@@ -424,7 +408,7 @@ class EndingMode(Mode):
             if key == s.SDLK_ESCAPE:
                 framework.change_mode(TitleMode(self.session))
                 return
-            if key in (s.SDLK_F5, s.SDLK_RETURN, s.SDLK_r):
+            if key in (s.SDLK_RETURN, s.SDLK_r):
                 framework.push_mode(LoadingMode(self.session, self, identifier=self.identifier))
                 return
 

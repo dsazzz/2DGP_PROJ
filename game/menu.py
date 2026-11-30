@@ -102,6 +102,8 @@ class Menu:
         key = text, size, color, font_name, glow
         if key not in self.labels:
             path = Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts' / font_name
+            if not path.is_file():
+                path = Path(p.__file__).resolve().parent / 'data/ConsolaMalgun.ttf'
             font = p.load_font(str(path), size)
             try:
                 surface = sdlttf.TTF_RenderUTF8_Blended(font.font, text.encode(), s.SDL_Color(*color, 255))

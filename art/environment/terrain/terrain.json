@@ -61,7 +61,7 @@
   "route": "local:codex-cli",
   "model": "codex-image_gen",
   "estimateUsd": 0.0,
-  "source": "../../sources/terrain/production/generated.png",
+  "source": "../../../.local/archive/pre-release/art/sources/terrain/production/generated.png",
   "source_image_size": [
     1536,
     1024
@@ -15433,5 +15433,5 @@
     }
   ],
   "note": "16 original connection shapes; coherent material patches selected from world grid, geometry and collision unchanged",
-  "shape_source": "../../sources/terrain/shapes.png"
+  "shape_source": "../../../.local/archive/pre-release/art/sources/terrain/shapes.png"
 }

@@ -1,8 +1,11 @@
 """게임 세션의 장면과 공용 설정을 관리한다."""
 import json
+import os
+from pathlib import Path
+import sys
 
 from game.core.audio import GameAudio
-from game.core.display import DEFAULT_VIEW_MODE, VIEW_SIZES, set_fullscreen
+from game.core.display import set_fullscreen
 from game.core.paths import ART_ROOT, PROJECT_ROOT
 from game.menu import Menu
 from game.world.constellation import CONSTELLATION_LEVEL
@@ -16,11 +19,17 @@ LEVEL_MUSIC = dict.fromkeys(LEVEL_ORDER, 'Sirens_in_Darkness_Rain_Reduced_V3.wav
 ABSORB_SOUND_STEPS = 4
 
 
+def settings_path():
+    if getattr(sys, 'frozen', False):
+        folder = Path(os.environ.get('LOCALAPPDATA') or Path.home())
+        return folder / 'Gleam' / 'settings.json'
+    return PROJECT_ROOT / '.local/settings.json'
+
+
 class GameSession:
     def __init__(self, settings_file=None):
         self.scene = None
-        self.settings_file = settings_file or PROJECT_ROOT / '.local/settings.json'
-        self.view_mode = DEFAULT_VIEW_MODE
+        self.settings_file = settings_file or settings_path()
         self.fullscreen = False
         self.volumes = {'master': 100, 'music': 100, 'effects': 100}
         self.settings_notice = ''
@@ -32,8 +41,6 @@ class GameSession:
                     value = settings.get(key)
                     if type(value) is int:
                         self.volumes[key] = max(0, min(100, value))
-                if settings.get('view') in tuple(VIEW_SIZES):
-                    self.view_mode = settings['view']
         except (OSError, ValueError):
             pass
         self.menu = Menu()
@@ -65,23 +72,12 @@ class GameSession:
         try:
             self.settings_file.parent.mkdir(parents=True, exist_ok=True)
             temp = self.settings_file.with_suffix('.tmp')
-            temp.write_text(json.dumps({'view': self.view_mode,
-                                       'fullscreen': self.fullscreen, **self.volumes}), encoding='utf8')
+            temp.write_text(json.dumps({'fullscreen': self.fullscreen, **self.volumes}), encoding='utf8')
             temp.replace(self.settings_file)
         except OSError as exc:
             self.settings_notice = '설정 파일을 저장할 수 없습니다.'
             print(f'Could not save settings: {exc}', flush=True)
         return True
-
-    def apply_view(self):
-        if self.scene:
-            scene = self.scene
-            mode = DEFAULT_VIEW_MODE if scene.constellation is not None else self.view_mode
-            scene.camera = scene.make_camera(VIEW_SIZES[mode])
-            scene.camera.snap(scene.player.x, scene.player.y + scene.player.body_height / 2)
-            scene.view.view_mode = mode
-            scene.view.player.zoom = 1.0 if mode == 'logical_1920' else .5
-            scene.view.remember_positions()
 
     def next_level_identifier(self):
         """현재 레벨 다음에 열 레벨의 이름을 구한다."""

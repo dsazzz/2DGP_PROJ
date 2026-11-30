@@ -46,12 +46,9 @@ def poll_events():
     return events
 
 
-def run(*, profile=False):
+def run():
     stepper = FixedStep(clock=perf_counter)
     frame_time = stepper.previous
-    sample_start = perf_counter()
-    frames = update_steps = 0
-    update_total = draw_total = present_total = 0.0
     while framework.running():
         framework.handle_events(poll_events())
         if not framework.running():
@@ -62,38 +59,14 @@ def run(*, profile=False):
         frame_time = now
         steps = (stepper.pump(now, time_scale=mode.time_scale)
                  if mode.updating and not framework.has_pending() else 0)
-        if profile:
-            update_start = perf_counter()
-        executed = 0
         for _ in range(steps):
             mode.update(FIXED_DT)
-            executed += 1
             if not mode.time_scale or framework.has_pending() or not framework.running():
                 break
         if not framework.running():
             break
-        draw_start = perf_counter()
-        if profile and executed:
-            update_steps += executed
-            update_total += draw_start - update_start
         mode.draw(stepper.alpha)
-        present_start = perf_counter()
         p.update_canvas()
-        presented = perf_counter()
-        if profile:
-            frames += 1
-            draw_total += present_start - draw_start
-            present_total += presented - present_start
-            sample_time = presented - sample_start
-            if sample_time >= 1:
-                update_ms = update_total * 1000 / update_steps if update_steps else 0.0
-                print(f'{frames / sample_time:6.1f} FPS | '
-                      f'update {update_ms:.2f} ms/step | '
-                      f'draw {draw_total * 1000 / frames:.2f} ms | '
-                      f'present {present_total * 1000 / frames:.2f} ms', flush=True)
-                sample_start = presented
-                frames = update_steps = 0
-                update_total = draw_total = present_total = 0.0
         mode.after_present()
         if framework.running() and framework.apply_pending():
             stepper.reset()

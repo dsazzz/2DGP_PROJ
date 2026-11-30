@@ -1,10 +1,13 @@
-# Keep game runtime and art; local documentation and verification stay private.
+# Track the game and documentation.
 /*
 !/.gitignore
 !/game/
 !/art/
 !/sound/
 !/requirements.txt
+!/README.md
+!/AGENTS.md
+!/docs/
 
 # Original JavaScript is kept locally; the game uses the Python port.
 /game/vfx/**/*.js
@@ -43,11 +46,6 @@ temp/
 # Local secrets
 .env
 .env.*
-/README.md
-/AGENTS.md
-/tests/
-/docs/
-/tools/
 # OS metadata
 .DS_Store
 Thumbs.db

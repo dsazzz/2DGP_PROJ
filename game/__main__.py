@@ -1,4 +1,4 @@
 """Run the game with python -m game."""
-from game.main import run
+from game.main import main
 
-run()
+main()

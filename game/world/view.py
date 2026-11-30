@@ -20,14 +20,12 @@ from game.core.rendering import draw_clip
 from game.vfx.pico import PicoEffect
 from game.vfx.sparkles import AbsorbBurst
 from game.vfx.constellation import draw_constellation
-from game.core.display import LOGICAL_SIZE, DEFAULT_VIEW_MODE, VIEW_SIZES
+from game.core.display import LOGICAL_SIZE
 
 
 class WorldView:
     def __init__(self, scene):
         self.scene = scene
-        self.view_mode = DEFAULT_VIEW_MODE
-        self._zoom_target = None
         self.images = {}
         self.player = PlayerView(scene.player)
         self.render_camera = Camera(scene.bounds)
@@ -240,13 +238,6 @@ class WorldView:
             bar_height = 21 * tutorial.framing ** 2 * (3 - 2 * tutorial.framing)
             self.rect(0, 0, camera.width, bar_height, (5, 4, 10, 240))
             self.rect(0, camera.height - bar_height, camera.width, bar_height, (5, 4, 10, 240))
-        if scene.movement_debug is not None:
-            body = scene.player.body
-            hurtbox = scene.player.hurtbox
-            for box, color in ((body, (60, 222, 255, 88)), (hurtbox, (255, 156, 68, 125))):
-                x, y = camera.to_screen(box.left + dx, box.bottom + dy)
-                self.rect(x, y, box.width, box.height, color)
-            scene.movement_debug.report_sprite(self.player.sprite_size, body, hurtbox)
 
     def draw(self, alpha=1.0, *, arrival=None):
         puzzle = self.scene.constellation
@@ -278,36 +269,12 @@ class WorldView:
                 self.world(alpha, arrival=arrival, camera=camera)
             else:
                 self.world(alpha, arrival=arrival)
-        elif self.view_mode == 'zoom_half':
-            if self._zoom_target is None:
-                self._zoom_target = s.SDL_CreateTexture(canvas.renderer, s.SDL_PIXELFORMAT_RGBA8888,
-                                                        s.SDL_TEXTUREACCESS_TARGET, 640, 360)
-                if not self._zoom_target:
-                    raise RuntimeError('Could not create zoom comparison target')
-            if s.SDL_SetRenderTarget(canvas.renderer, self._zoom_target) < 0:
-                raise RuntimeError('Could not set zoom comparison target')
-            s.SDL_RenderSetLogicalSize(canvas.renderer, 640, 360)
-            s.SDL_RenderSetScale(canvas.renderer, .5, .5)
-            canvas.canvas_width, canvas.canvas_height = 1280, 720
-            try:
-                self.world(alpha, arrival=arrival)
-            finally:
-                s.SDL_SetRenderTarget(canvas.renderer, None)
-                s.SDL_RenderSetLogicalSize(canvas.renderer, 640, 360)
-                canvas.canvas_width, canvas.canvas_height = 640, 360
-            s.SDL_RenderCopy(canvas.renderer, self._zoom_target, None, None)
         else:
-            width, height = VIEW_SIZES[self.view_mode]
-            s.SDL_RenderSetLogicalSize(canvas.renderer, width, height)
-            canvas.canvas_width, canvas.canvas_height = width, height
             self.world(alpha, arrival=arrival)
         s.SDL_RenderSetLogicalSize(canvas.renderer, *LOGICAL_SIZE)
         canvas.canvas_width, canvas.canvas_height = LOGICAL_SIZE
 
     def close(self):
-        if self._zoom_target is not None:
-            s.SDL_DestroyTexture(self._zoom_target)
-            self._zoom_target = None
         self.player.close()
         for view in self.electric_views:
             view.close()

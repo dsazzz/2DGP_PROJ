@@ -9,13 +9,14 @@ from game.objects.models import AbsorbSource, DisappearingPlatform, Electric, Ju
 from game.objects.player import ACTION_BUFFER, MOVEMENT, Player
 from game.world.absorb_tutorial import FirstAbsorbTutorial, TUTORIAL_LEVEL
 from game.world.constellation import CONSTELLATION_LEVEL, Constellation, heading
-from game.world.movement_debug import MovementDebug
 
 
-HORIZONTAL_KEYS = {s.SDLK_LEFT: -1, s.SDLK_a: -1, s.SDLK_RIGHT: 1, s.SDLK_d: 1}
-VERTICAL_KEYS = {s.SDLK_DOWN: -1, s.SDLK_s: -1, s.SDLK_UP: 1, s.SDLK_w: 1}
-DASH_KEYS = (s.SDLK_x, s.SDLK_LSHIFT, s.SDLK_RSHIFT)
-JUMP_KEYS = (s.SDLK_SPACE, s.SDLK_z)
+HORIZONTAL_KEYS = {s.SDLK_LEFT: -1, s.SDLK_RIGHT: 1}
+VERTICAL_KEYS = {s.SDLK_DOWN: -1, s.SDLK_UP: 1}
+DASH_KEYS = (s.SDLK_LSHIFT, s.SDLK_RSHIFT)
+JUMP_KEYS = (s.SDLK_SPACE,)
+PLAY_KEYS = HORIZONTAL_KEYS.keys() | VERTICAL_KEYS.keys() | set(DASH_KEYS + JUMP_KEYS)
+PLAY_KEYS |= {s.SDLK_r, s.SDLK_RETURN, s.SDLK_p}
 
 
 class PlayScene:
@@ -51,7 +52,6 @@ class PlayScene:
         self.camera = self.make_camera()
         self.held_keys = {}
         self.view = None
-        self.movement_debug = None
         self.absorb_tutorial = None
         self.restart(full=True)
         if self.constellation is not None:
@@ -109,8 +109,6 @@ class PlayScene:
         self.paused = self.complete = self._was_dead = False
         self.checkpoint_flash = 0.0
         self.camera.snap(self.player.x, self.player.y + self.player.body_height / 2)
-        if self.movement_debug is not None:
-            self.movement_debug.reset()
         if self.view is not None:
             self.view.reset()
 
@@ -166,7 +164,8 @@ class PlayScene:
                     self.paused = True
             elif event.type == s.SDL_KEYDOWN:
                 key = event.key.keysym.sym
-                if event.key.repeat or key in self.held_keys:
+                if (event.key.repeat or key in self.held_keys
+                        or key not in PLAY_KEYS):
                     continue
                 self.held_keys[key] = None
                 if key == s.SDLK_r:
@@ -181,9 +180,6 @@ class PlayScene:
                 elif key == s.SDLK_p and not self.complete:
                     self.paused = not self.paused
                     self._clear_input()
-                elif key == s.SDLK_F3:
-                    self.movement_debug = MovementDebug() if self.movement_debug is None else None
-                    print(f'[조작] F3 debug {"ON" if self.movement_debug is not None else "OFF"}')
                 elif self.paused or self.complete or self.player.state == 'DEAD':
                     continue
                 elif key in JUMP_KEYS + DASH_KEYS:
@@ -312,12 +308,12 @@ class PlayScene:
             return
         if self.constellation is not None and (self.constellation.observing or self.constellation.zoom_age > 0):
             return
-        left = s.SDLK_LEFT in self.held_keys or s.SDLK_a in self.held_keys
-        right = s.SDLK_RIGHT in self.held_keys or s.SDLK_d in self.held_keys
+        left = s.SDLK_LEFT in self.held_keys
+        right = s.SDLK_RIGHT in self.held_keys
         self.player.set_move_direction(right - left)
         self.player.set_vertical_input(
             jump_held=any(key in self.held_keys for key in JUMP_KEYS),
-            down_held=s.SDLK_DOWN in self.held_keys or s.SDLK_s in self.held_keys,
+            down_held=s.SDLK_DOWN in self.held_keys,
         )
         if self._queued_actions and self.player.state != 'DEAD':
             self._consume_queued_actions()
@@ -349,15 +345,11 @@ class PlayScene:
         for platform in self.disappearing:
             platform.update(dt, self.player.body)
         self._absorb_input_left = max(0.0, self._absorb_input_left - dt)
-        if self.movement_debug is not None:
-            self.movement_debug.before_step(self.player)
         self.player.update(dt, self.solids, one_way=self.active_one_way,
                            hazards=self.hazards, dash_passable_hazards=self.white_electric.hazards,
                            death_y=-32, moving_platforms=self.moving)
         for platform in self.moving:
             platform.trigger(self.player)
-        if self.movement_debug is not None:
-            self.movement_debug.after_step(self.player, dt)
         self._update_absorb_contacts(dt)
         if self._absorb_input_left > 0:
             self.try_absorb(self._absorb_direction)
