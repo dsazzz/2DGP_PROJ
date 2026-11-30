@@ -9,6 +9,9 @@ from game.core.collision import AABB, MoveResult, first_contact_time, move_and_c
 
 
 SETTINGS = json.loads((ART_ROOT / 'player' / 'player-settings.json').read_text(encoding='utf-8'))
+BODY_SIZE = SETTINGS['body_size']
+HURTBOX_SIZE = SETTINGS['hurtbox_size']
+HURTBOX_BOTTOM_OFFSET = SETTINGS['hurtbox_bottom_offset']
 MOVEMENT = SETTINGS['movement']
 MOVE_SPEEDS = tuple(MOVEMENT['move_speeds'])
 RUN_ACCEL, RUN_REDUCE, AIR_MULT = (
@@ -46,7 +49,7 @@ class Player:
 
     def __init__(self, x=320, y=128, body_size=None):
         self.x, self.y = x, y
-        self.body_width, self.body_height = SETTINGS['body_size'] if body_size is None else body_size
+        self.body_width, self.body_height = BODY_SIZE if body_size is None else body_size
         self.start_x, self.start_y = x, y
         # 같은 상태로 재진입하거나 초기화되는 경우도 구분한다.
         self.state_revision = self.reset_revision = 0
@@ -238,15 +241,29 @@ class Player:
         return AABB(self.x - self.body_width / 2, self.y,
                     self.body_width, self.body_height)
 
+    @property
+    def hurtbox(self):
+        return self._hurtbox_for(self.body)
+
+    @staticmethod
+    def _hurtbox_for(body):
+        width = HURTBOX_SIZE[0] * body.width / BODY_SIZE[0]
+        scale_y = body.height / BODY_SIZE[1]
+        return AABB(body.left + (body.width - width) / 2,
+                    body.bottom + HURTBOX_BOTTOM_OFFSET * scale_y,
+                    width, HURTBOX_SIZE[1] * scale_y)
+
     def update(self, dt, solids=(), *, one_way=(), hazards=(), death_y=None,
-               moving_platforms=()):
+               moving_platforms=(), dash_passable_hazards=()):
         """위험 구역은 월드 AABB, death_y는 발이 내려가면 사망하는 높이다."""
         self.dash_paths.clear()
         if self.state == 'DEAD':
             self.death_elapsed += dt
             return
         solids, one_way, hazards = tuple(solids), tuple(one_way), tuple(hazards)
-        if self._check_danger(self.body, 0, 0, hazards, death_y):
+        dash_passable_hazards = tuple(dash_passable_hazards)
+        current_hazards = hazards if self.dash_left > 0 else hazards + dash_passable_hazards
+        if self._check_danger(self.body, 0, 0, current_hazards, death_y):
             return
         was_grounded = self.grounded
         self.jump_buffer_left = max(0.0, self.jump_buffer_left - dt)
@@ -263,7 +280,7 @@ class Player:
                           if platform.supports(self.body, previous=True)), None)
             if rider is not None:
                 self._moving_platforms = tuple(p for p in self._moving_platforms if p is not rider)
-                self._move_static(rider.delta[0], 0, solids, one_way, hazards, death_y, duration=dt)
+                self._move_static(rider.delta[0], 0, solids, one_way, current_hazards, death_y, duration=dt)
                 if self.state == 'DEAD':
                     return
                 if rider.supports(self.body):
@@ -271,14 +288,14 @@ class Player:
                     self.grounded = True
                     self.land(rider.area.top)
                 one_way += (rider.area,)
-        self._update_motion(dt, solids, one_way, hazards, death_y)
+        self._update_motion(dt, solids, one_way, hazards, death_y, dash_passable_hazards)
         if self.state != 'DEAD':
             if was_grounded and not self.grounded and not self.dash_left and self.can_jump:
                 self.coyote_left = JUMP_GRACE_TIME
             self._update_state()
 
     def _check_danger(self, box, dx, dy, hazards, death_y):
-        time = first_contact_time(box, dx, dy, hazards)
+        time = self._hazard_contact_time(box, dx, dy, hazards)
         if death_y is not None and box.bottom + dy < death_y:
             fall_time = 0.0 if box.bottom < death_y else (death_y - box.bottom) / dy
             time = fall_time if time is None else min(time, fall_time)
@@ -289,6 +306,11 @@ class Player:
         # 가로 진입 방향과 반대로 튕긴다. 세로 진입이면 현재 바라보는 방향을 쓴다.
         self.die(-1 if dx > 0 else 1 if dx < 0 else None)
         return True
+
+    def _hazard_contact_time(self, body, dx, dy, hazards):
+        if hazards:
+            return first_contact_time(self._hurtbox_for(body), dx, dy, hazards)
+        return None
 
     def _move(self, dx, dy, solids, one_way, hazards, death_y, *, straight=False,
               offset=0.0, duration=0.0):
@@ -364,8 +386,8 @@ class Player:
                 continue
             start = AABB(retry.box.left, before.bottom, before.width, before.height)
             if (death_y is not None and retry.box.bottom < death_y
-                    or first_contact_time(before, start.left - before.left, 0, hazards) is not None
-                    or first_contact_time(start, 0, dy, hazards) is not None):
+                    or self._hazard_contact_time(before, start.left - before.left, 0, hazards) is not None
+                    or self._hazard_contact_time(start, 0, dy, hazards) is not None):
                 continue
             if dy < 0 and self._moving_platforms and self._motion_dt:
                 begin, end = offset / self._motion_dt, (offset + duration) / self._motion_dt
@@ -436,7 +458,7 @@ class Player:
             change *= AIR_MULT
         self.vx += max(-change, min(change, target - self.vx))
 
-    def _update_motion(self, dt, solids, one_way, hazards, death_y):
+    def _update_motion(self, dt, solids, one_way, hazards, death_y, dash_passable_hazards):
         self.jump_age += dt
         self.land_left = max(0.0, self.land_left - dt)
         # 대시 종료 시점을 나누어 프레임 주기에 따라 이동 거리가 달라지지 않게 한다.
@@ -452,13 +474,17 @@ class Player:
                     or result.hit_bottom and self.dash_vy < 0):
                 self.vx = 0.0 if hit_wall else self.dash_vx * END_DASH_SPEED / DASH_SPEED
                 self.dash_left = self.dash_vx = self.dash_vy = 0.0
+                # 대시가 끝난 순간 피격박스가 백색 전류에 남아 있으면 사망한다.
+                if dash_passable_hazards and self._check_danger(self.body, 0, 0, dash_passable_hazards, None):
+                    return
         normal_dt = dt - dash_dt
         if normal_dt:
             self._update_run_velocity(normal_dt)
             dy, self.vy = self.vertical_motion(normal_dt)
             self.var_jump_left = max(0.0, self.var_jump_left - normal_dt)
             self._move(self.vx * normal_dt, dy,
-                       solids, one_way, hazards, death_y, offset=dash_dt, duration=normal_dt)
+                       solids, one_way, hazards + dash_passable_hazards, death_y,
+                       offset=dash_dt, duration=normal_dt)
             if self.state == 'DEAD':
                 return
             if self.move_direction:

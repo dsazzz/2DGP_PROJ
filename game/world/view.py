@@ -47,8 +47,10 @@ class WorldView:
                 ('jump_platforms', scene.jump_platforms, JumpPlatformView),
             ) for obj, visual in zip(objects, visuals[key])
         )
-        self.electric_view = ElectricView(scene.electric)
-        self.electric_view.prerender()
+        self.electric_views = tuple(ElectricView(field) for field in (scene.electric, scene.white_electric)
+                                    if field.bands)
+        for view in self.electric_views:
+            view.prerender()
         self.platform_views = tuple(PlatformView(area, visual=visual, images=self.images)
                                     for area, visual in zip(scene.platforms, visuals['platforms']))
         self.platform_views += tuple(PlatformView(area, one_way=True, visual=visual, images=self.images)
@@ -70,7 +72,8 @@ class WorldView:
         for view in self.object_views:
             if isinstance(view, AbsorbSourceView):
                 view.reset()
-        self.electric_view.reset()
+        for view in self.electric_views:
+            view.reset()
 
     def remember_positions(self):
         """분할 물리 갱신에 들어가기 전, 한 틱의 시작 위치를 보관한다."""
@@ -102,7 +105,8 @@ class WorldView:
         for view in self.object_views:
             if isinstance(view, AbsorbSourceView):
                 view.update(dt)
-        self.electric_view.update(dt)
+        for view in self.electric_views:
+            view.update(dt)
         self.player.update(dt, scene.solids,
                            one_way=scene.active_one_way + tuple(obj.area for obj in scene.moving))
 
@@ -158,7 +162,8 @@ class WorldView:
         s.SDL_SetRenderDrawColor(canvas.renderer, 16, 13, 26, 255)
         s.SDL_RenderClear(canvas.renderer)
         self.terrain(camera)
-        self.electric_view.draw(camera)
+        for view in self.electric_views:
+            view.draw(camera)
         for view in self.platform_views:
             bounds = AABB(*view.visual['rect']) if view.visual else view.area
             if viewport.overlaps(bounds):
@@ -222,6 +227,13 @@ class WorldView:
             bar_height = 21 * tutorial.framing ** 2 * (3 - 2 * tutorial.framing)
             self.rect(0, 0, camera.width, bar_height, (5, 4, 10, 240))
             self.rect(0, camera.height - bar_height, camera.width, bar_height, (5, 4, 10, 240))
+        if scene.movement_debug is not None:
+            body = scene.player.body
+            hurtbox = scene.player.hurtbox
+            for box, color in ((body, (60, 222, 255, 88)), (hurtbox, (255, 156, 68, 125))):
+                x, y = camera.to_screen(box.left + dx, box.bottom + dy)
+                self.rect(x, y, box.width, box.height, color)
+            scene.movement_debug.report_sprite(self.player.sprite_size, body, hurtbox)
 
     def draw(self, alpha=1.0, *, arrival=None):
         if self.view_mode == 'zoom_half':
@@ -255,7 +267,8 @@ class WorldView:
             s.SDL_DestroyTexture(self._zoom_target)
             self._zoom_target = None
         self.player.close()
-        self.electric_view.close()
+        for view in self.electric_views:
+            view.close()
         self.tiles.close()
         if self.absorb_burst is not None:
             self.absorb_burst.close()

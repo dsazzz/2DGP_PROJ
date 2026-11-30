@@ -125,6 +125,8 @@ ELECTRIC_CHUNK = 128
 _SHEET_COLUMNS = 4
 _COLORS = ((213, 68, 85, 210), (232, 127, 137, 190),
            (177, 47, 66, 155), (177, 47, 66, 145))
+_WHITE_COLORS = ((252, 253, 255, 236), (221, 233, 255, 210),
+                 (181, 201, 232, 175), (181, 201, 232, 154))
 
 
 def _line_pixels(a, b):
@@ -134,10 +136,12 @@ def _line_pixels(a, b):
 
 
 @lru_cache(maxsize=2)
-def _electric_frames(key):
+def _electric_frames(key, white=False):
     """Bake one layout, shared by reloads. Cache contains pixels, never SDL handles."""
     if not key:
         return ()
+    colors = _WHITE_COLORS if white else _COLORS
+    glow_color = (162, 181, 214, 76) if white else (128, 27, 44, 70)
     paths = _ElectricPaths((AABB(x, y, w, h), kind) for x, y, w, h, kind in key)
     chunk_size = ELECTRIC_CHUNK
     origins = set()
@@ -154,7 +158,7 @@ def _electric_frames(key):
         for glow in (True, False):
             for xs, ys, strand in pixels:
                 yy = ys-1 if glow else ys
-                color = (128, 27, 44, 70) if glow else _COLORS[strand]
+                color = glow_color if glow else colors[strand]
                 cells = set(zip((xs//chunk_size).tolist(), (yy//chunk_size).tolist()))
                 for cx, cy in cells:
                     origin = (cx*chunk_size, cy*chunk_size)
@@ -172,15 +176,16 @@ def _electric_frames(key):
 
 class ElectricEffect:
     """Cached electric FX: at most one texture draw per visible 128px chunk."""
-    def __init__(self, bands):
+    def __init__(self, bands, *, white=False):
         self.key = tuple((a.left, a.bottom, a.width, a.height, kind) for a, kind in bands)
+        self.white = white
         self.time = 0.0
         self.chunks = None
         self._textures = {}
 
     def prerender(self):
         if self.chunks is None:
-            self.chunks = _electric_frames(self.key)
+            self.chunks = _electric_frames(self.key, self.white)
 
     def reset(self):
         self.time = 0.0

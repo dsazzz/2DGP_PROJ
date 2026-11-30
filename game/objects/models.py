@@ -8,7 +8,8 @@ ELECTRIC_DEPTH = 10.5
 
 class Electric:
     """A lethal world object made of connected areas, regardless of placement tool."""
-    def __init__(self, bands):
+    def __init__(self, bands, *, dash_passable=False):
+        self.dash_passable = dash_passable
         self.bands = tuple(merge_straight_bands(bands))
         self.hazards = tuple(area for area, _ in self.bands)
         self.bounds = None

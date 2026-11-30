@@ -2,7 +2,7 @@
   "schema": "gleam.player_glow.v2",
   "method": "Exact original v1 Canvas shadowColor/shadowBlur; source drawn offscreen to isolate shadow.",
   "source_atlas": "player-atlas.png",
-  "source_sha256": "b65f150c26d2bc6dd5a59f2fac1ef4e48a56fa9fb2cddc4069e24559ab444374",
+  "source_sha256": "1ee2e9ce1e446092919f170530c62332ad3041b84dfe3da78a1c89449d99efbd",
   "source_cell_size": 256,
   "cell_size": 352,
   "padding": 48,
@@ -24,5 +24,5 @@
     }
   ],
   "active_preset": 1,
-  "layout_note": "Wall cling removed. Death frames shifted left one cell; final cell transparent. Existing death glows preserved."
+  "layout_note": "Wall cling removed. Death frames shifted left one cell; final cell transparent. Existing death glows preserved. Jump frames use the same downward pixel offsets as the source atlas."
 }

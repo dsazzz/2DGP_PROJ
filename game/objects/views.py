@@ -15,7 +15,7 @@ class ElectricView:
     """Appearance of an Electric object; collision remains in the model."""
     def __init__(self, electric):
         self.electric = electric
-        self.effect = ElectricEffect(electric.bands)
+        self.effect = ElectricEffect(electric.bands, white=electric.dash_passable)
 
     def prerender(self):
         self.effect.prerender()

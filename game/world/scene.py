@@ -8,6 +8,7 @@ from game.core.collision import AABB, first_contact_time
 from game.objects.models import AbsorbSource, DisappearingPlatform, Electric, JumpPlatform, MovingPlatform
 from game.objects.player import ACTION_BUFFER, MOVEMENT, Player
 from game.world.absorb_tutorial import FirstAbsorbTutorial, TUTORIAL_LEVEL
+from game.world.movement_debug import MovementDebug
 
 
 HORIZONTAL_KEYS = {s.SDLK_LEFT: -1, s.SDLK_a: -1, s.SDLK_RIGHT: 1, s.SDLK_d: 1}
@@ -29,6 +30,7 @@ class PlayScene:
             self.solids += (AABB(self.bounds.right, 0, 32, self.bounds.height),)
         self.one_way = tuple(AABB(*area) for area in self.data['one_way'])
         self.electric = Electric(self.data['electric'])
+        self.white_electric = Electric(self.data.get('white_electric', ()), dash_passable=True)
         self.hazards = self.electric.hazards
         self.sources = tuple(AbsorbSource(AABB(*area)) for area in self.data['sources'])
         self.moving = tuple(MovingPlatform(AABB(*obj['area']), obj['end_x'], obj['speed'])
@@ -44,6 +46,7 @@ class PlayScene:
         self.camera = Camera(self.bounds, size=LOGICAL_SIZE)
         self.held_keys = {}
         self.view = None
+        self.movement_debug = None
         self.absorb_tutorial = None
         self.restart(full=True)
         if level_data.get('identifier') == TUTORIAL_LEVEL and self.sources:
@@ -90,6 +93,8 @@ class PlayScene:
         self.paused = self.complete = self._was_dead = False
         self.checkpoint_flash = 0.0
         self.camera.snap(self.player.x, self.player.y + self.player.body_height / 2)
+        if self.movement_debug is not None:
+            self.movement_debug.reset()
         if self.view is not None:
             self.view.reset()
 
@@ -160,6 +165,9 @@ class PlayScene:
                 elif key == s.SDLK_p and not self.complete:
                     self.paused = not self.paused
                     self._clear_input()
+                elif key == s.SDLK_F3:
+                    self.movement_debug = MovementDebug() if self.movement_debug is None else None
+                    print(f'[조작] F3 debug {"ON" if self.movement_debug is not None else "OFF"}')
                 elif self.paused or self.complete or self.player.state == 'DEAD':
                     continue
                 elif key in JUMP_KEYS + DASH_KEYS:
@@ -223,9 +231,10 @@ class PlayScene:
         active = self.player.dash_left > 0
         if self.player.state == 'DEAD' or not (active or self._absorb_contacts):
             return False
-        body = self.player.body
-        if any(body.overlaps(area) for area in self.hazards):
+        hazards = self.hazards if active else self.hazards + self.white_electric.hazards
+        if hazards and any(map(self.player.hurtbox.overlaps, hazards)):
             return False
+        body = self.player.body
         for source in self.sources:
             recent = self._absorb_contacts.get(source)
             area = self._absorb_area(source, direction)
@@ -310,10 +319,15 @@ class PlayScene:
         for platform in self.disappearing:
             platform.update(dt, self.player.body)
         self._absorb_input_left = max(0.0, self._absorb_input_left - dt)
+        if self.movement_debug is not None:
+            self.movement_debug.before_step(self.player)
         self.player.update(dt, self.solids, one_way=self.active_one_way,
-                           hazards=self.hazards, death_y=-32, moving_platforms=self.moving)
+                           hazards=self.hazards, dash_passable_hazards=self.white_electric.hazards,
+                           death_y=-32, moving_platforms=self.moving)
         for platform in self.moving:
             platform.trigger(self.player)
+        if self.movement_debug is not None:
+            self.movement_debug.after_step(self.player, dt)
         self._update_absorb_contacts(dt)
         if self._absorb_input_left > 0:
             self.try_absorb(self._absorb_direction)

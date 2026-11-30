@@ -54,15 +54,15 @@ def _rectangles(values, columns, rows, cell):
     return result + list(active.values())
 
 
-def _electric_layer(values, columns, rows, cell, offset, level_height, solids):
+def _electric_layer(values, columns, rows, cell, offset, level_height, solids, *, value=1):
     """Translate editor cells to world cells and explicit adjacency, at the boundary."""
-    if len(values) != columns*rows or any(value not in (0,1) for value in values):
-        raise ValueError('LDtk: Electric must contain only empty (0) and Electric (1) cells')
+    if len(values) != columns*rows or any(entry not in (0, 1, 2) for entry in values):
+        raise ValueError('LDtk: Electric must contain only empty (0), Electric (1), and WhiteElectric (2) cells')
     ox,oy = offset
     indices, cells = {}, []
     for row in range(rows):
         for col in range(columns):
-            if values[row*columns+col]:
+            if values[row*columns+col] == value:
                 indices[col,row] = len(cells)
                 cells.append(AABB(ox+col*cell, level_height-oy-(row+1)*cell, cell, cell))
     links = [(index,indices[key]) for (col,row),index in indices.items()
@@ -116,7 +116,7 @@ def load_ldtk(path, identifier=None, *, preferred=None):
     data = {key: [] for key in ('floor', 'platforms', 'one_way', 'sources', 'moving',
                                 'disappearing', 'jump_platforms', 'checkpoints', 'sections', 'tile_layers', 'electric')}
     data.update(size=[width, height], identifier=level_identifier,
-                level_identifiers=tuple(item['identifier'] for item in levels))
+                level_identifiers=tuple(item['identifier'] for item in levels), white_electric=[])
     tilesets = {item['uid']: item for item in project['defs']['tilesets']}
     definitions = {item['identifier']: item for item in project['defs']['entities']}
     environment = json.loads((ART_ROOT / 'environment/environment.json').read_text(encoding='utf-8'))
@@ -213,6 +213,9 @@ def load_ldtk(path, identifier=None, *, preferred=None):
                 data['visuals'][visual_key].append(visual)
     for values, columns, rows, cell, offset in electric_layers:
         data['electric'].extend(_electric_layer(values, columns, rows, cell, offset, height, data['floor']))
+        if 2 in values:
+            data['white_electric'].extend(_electric_layer(
+                values, columns, rows, cell, offset, height, data['floor'], value=2))
     if spawn is None:
         raise ValueError('LDtk: add one PlayerSpawn in an Entities layer')
     checkpoints.sort(key=lambda item: item[0])

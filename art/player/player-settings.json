@@ -25,6 +25,8 @@
     "apex_speed": 120
   },
   "body_size": [32, 48],
+  "hurtbox_size": [24, 36],
+  "hurtbox_bottom_offset": 8,
   "death": {
     "freeze_time": 0.05,
     "burst_delay": 0.205,
