@@ -16,7 +16,10 @@ from game.core import framework
 from game.core.audio import ABSORB_CHANNEL, STARLIGHT_CHANNEL, STARLIGHT_FADE_TIME, STARLIGHT_RECOVER_TIME
 from game.core.loop import FIXED_DT, PHYSICS_HZ, FixedStep
 from game.core.music import MUSIC_FADE_TIME
-from game.modes import LEVEL_ARRIVAL_TIME, EndingMode, LoadingMode, Mode, PauseMode, PlayMode, TitleMode
+from game.modes import (
+    ENDING_FADE_OUT_TIME, LEVEL_ARRIVAL_TIME, EndingMode, LoadingMode, Mode,
+    PauseMode, PlayMode, TitleMode,
+)
 from game.world.absorb_tutorial import TUTORIAL_LEVEL
 from game.world.scene import PlayScene
 
@@ -300,6 +303,9 @@ class MainLoop(unittest.TestCase):
                     self.assertIsInstance(framework.current_mode(), PlayMode)
                     self.assertEqual(session.scene.data['identifier'], 'Level_2')
                 else:
+                    mode.advance_frame(ENDING_FADE_OUT_TIME)
+                    mode.after_present()
+                    framework.apply_pending()
                     self.assertIsInstance(framework.current_mode(), EndingMode)
             finally:
                 framework.shutdown()
@@ -419,9 +425,25 @@ class MainLoop(unittest.TestCase):
                 scene.complete = True
                 play.update(FIXED_DT)
                 self.assertIs(framework.current_mode(), play)
+                play.advance_frame(ENDING_FADE_OUT_TIME / 2)
+                play.after_present()
+                self.assertFalse(framework.has_pending())
+                play.advance_frame(ENDING_FADE_OUT_TIME / 2)
+                self.assertFalse(framework.has_pending())
+                play.after_present()
                 framework.apply_pending()
-                self.assertIsInstance(framework.current_mode(), EndingMode)
-                self.assertFalse(framework.current_mode().updating)
+                ending = framework.current_mode()
+                self.assertIsInstance(ending, EndingMode)
+                self.assertFalse(ending.updating)
+                self.assertIsNone(session.scene)
+                scene.close.assert_called_once_with()
+                with patch.object(session, 'load_level', return_value=None):
+                    press(s.SDLK_F5)
+                    framework.apply_pending()
+                self.assertIs(framework.current_mode(), ending)
+                press(s.SDLK_ESCAPE)
+                framework.apply_pending()
+                self.assertIsInstance(framework.current_mode(), TitleMode)
             finally:
                 framework.shutdown()
                 session.close()

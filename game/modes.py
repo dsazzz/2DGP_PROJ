@@ -1,4 +1,4 @@
-"""타이틀·로딩·플레이·일시정지·완료 모드."""
+"""타이틀·로딩·플레이·일시정지·엔딩 모드."""
 from time import perf_counter
 
 import pico2d as p
@@ -15,6 +15,21 @@ from game.world.scene import HORIZONTAL_KEYS, VERTICAL_KEYS
 TITLE_ITEMS = ('게임 시작', '환경 설정', '게임 종료')
 VIEW_KEYS = dict(zip((s.SDLK_F6, s.SDLK_F7, s.SDLK_F8, s.SDLK_F9, s.SDLK_F10), VIEW_SIZES))
 LEVEL_ARRIVAL_TIME = .48
+ENDING_FADE_OUT_TIME = 1.25
+ENDING_FADE_IN_TIME = 1.7
+
+
+def fade_progress(t):
+    t = min(1.0, max(0.0, t))
+    return t * t * (3 - 2 * t)
+
+
+def draw_black_fade(opacity):
+    if opacity > 0:
+        renderer = canvas.renderer
+        s.SDL_SetRenderDrawBlendMode(renderer, s.SDL_BLENDMODE_BLEND)
+        s.SDL_SetRenderDrawColor(renderer, 0, 0, 0, round(255 * opacity))
+        s.SDL_RenderFillRect(renderer, None)
 
 
 def pressed_key(event):
@@ -151,6 +166,7 @@ class PlayMode(WorldMode):
         super().__init__(session)
         self.scene = scene
         self._arrival_age = 0.0 if run_in and scene.constellation is None else None
+        self._ending_fade_age = None
         self._starlight_revision = scene.player.reset_revision
 
     def enter(self):
@@ -177,6 +193,8 @@ class PlayMode(WorldMode):
         self.session.scene = None
 
     def handle_events(self, events):
+        if self._ending_fade_age is not None:
+            return
         session = self.session
         for i, event in enumerate(events):
             key = pressed_key(event)
@@ -226,7 +244,7 @@ class PlayMode(WorldMode):
 
     @property
     def time_scale(self):
-        if self._arrival_age is not None:
+        if self._arrival_age is not None or self._ending_fade_age is not None:
             return 0.0
         puzzle = self.scene.constellation
         if puzzle is not None:
@@ -236,6 +254,9 @@ class PlayMode(WorldMode):
 
     def advance_frame(self, dt):
         super().advance_frame(dt)
+        if self._ending_fade_age is not None:
+            self._ending_fade_age = min(ENDING_FADE_OUT_TIME, self._ending_fade_age + dt)
+            return
         if self._arrival_age is not None:
             self._arrival_age = min(LEVEL_ARRIVAL_TIME, self._arrival_age + dt)
             return
@@ -245,9 +266,8 @@ class PlayMode(WorldMode):
                 puzzle.observing = True
             puzzle.advance(dt)
             if puzzle.solved_age is not None and puzzle.solved_age >= FINALE_TIME:
-                if not self.scene.complete:
-                    self.scene.complete = True
-                    framework.push_mode(EndingMode(self.session))
+                self.scene.complete = True
+                self._ending_fade_age = 0.0
                 return
         if not self._starlight_interrupted():
             view = self.scene.view
@@ -280,7 +300,7 @@ class PlayMode(WorldMode):
             if identifier is not None:
                 framework.push_mode(LoadingMode(self.session, self, identifier=identifier))
             else:
-                framework.push_mode(EndingMode(self.session))
+                self._ending_fade_age = 0.0
 
     def draw(self, alpha):
         if self._arrival_age is not None:
@@ -299,10 +319,14 @@ class PlayMode(WorldMode):
                 self.session.menu.draw_recovered_jump_prompt(tutorial.jump_prompt)
             elif tutorial.prompt:
                 self.session.menu.draw_absorb_prompt(tutorial.prompt)
+        if self._ending_fade_age is not None:
+            draw_black_fade(fade_progress(self._ending_fade_age / ENDING_FADE_OUT_TIME))
 
     def after_present(self):
         if self._arrival_age == LEVEL_ARRIVAL_TIME:
             self._arrival_age = None
+        if self._ending_fade_age == ENDING_FADE_OUT_TIME:
+            framework.change_mode(EndingMode(self.session, self.scene.data.get('identifier')))
 
 
 class PauseMode(WorldMode):
@@ -361,8 +385,8 @@ class LoadingMode(WorldMode):
 
     def enter(self):
         super().enter()
-        # 첫 로딩 중에는 마지막 타이틀 화면을 보여 준다.
-        if self.previous is None or isinstance(self.previous, TitleMode):
+        # 타이틀과 엔딩에서는 직전에 제출한 화면 위에서 로딩한다.
+        if self.previous is None or isinstance(self.previous, (TitleMode, EndingMode)):
             self._load()
 
     def after_present(self):
@@ -378,13 +402,47 @@ class LoadingMode(WorldMode):
             framework.request_quit()
         else:
             framework.pop_mode()
-            if isinstance(self.previous, EndingMode):
-                framework.pop_mode()
-            if not isinstance(self.previous, (PauseMode, TitleMode)):
+            if not isinstance(self.previous, (PauseMode, TitleMode, EndingMode)):
                 framework.push_mode(PauseMode(session))
 
 
-class EndingMode(WorldMode):
+class EndingMode(Mode):
+    def __init__(self, session, identifier):
+        super().__init__(session)
+        self.identifier = identifier
+        self.age = 0.0
+
+    def enter(self):
+        self.background = p.load_image(str(ART_ROOT / 'environment/backgrounds/end.png'))
+
+    def exit(self):
+        self.background = None
+
     def handle_events(self, events):
-        if any(pressed_key(event) in (s.SDLK_F5, s.SDLK_RETURN, s.SDLK_r) for event in events):
-            framework.push_mode(LoadingMode(self.session, self))
+        for event in events:
+            key = pressed_key(event)
+            if key == s.SDLK_ESCAPE:
+                framework.change_mode(TitleMode(self.session))
+                return
+            if key in (s.SDLK_F5, s.SDLK_RETURN, s.SDLK_r):
+                framework.push_mode(LoadingMode(self.session, self, identifier=self.identifier))
+                return
+
+    def advance_frame(self, dt):
+        super().advance_frame(dt)
+        self.age = min(ENDING_FADE_IN_TIME, self.age + dt)
+
+    def draw(self, alpha):
+        width, height = WINDOW_SIZE
+        s.SDL_RenderSetLogicalSize(canvas.renderer, width, height)
+        canvas.canvas_width, canvas.canvas_height = width, height
+        try:
+            self.background.draw(width / 2, height / 2, width, height)
+            draw_black_fade(1 - fade_progress(self.age / ENDING_FADE_IN_TIME))
+            opacity = fade_progress((self.age - .65) / (ENDING_FADE_IN_TIME - .65))
+            if opacity > 0:
+                self.session.menu.label('Thank you', 62, 1510, 946, (255, 255, 255),
+                                        font_name='georgia.ttf', opacity=opacity)
+        finally:
+            s.SDL_RenderSetLogicalSize(canvas.renderer, *LOGICAL_SIZE)
+            canvas.canvas_width, canvas.canvas_height = LOGICAL_SIZE
