@@ -19,6 +19,7 @@ from game.objects.player_view import PlayerView
 from game.core.rendering import draw_clip
 from game.vfx.pico import PicoEffect
 from game.vfx.sparkles import AbsorbBurst
+from game.vfx.constellation import draw_constellation
 from game.core.display import LOGICAL_SIZE, DEFAULT_VIEW_MODE, VIEW_SIZES
 
 
@@ -96,8 +97,11 @@ class WorldView:
         # 출력 표면의 한 픽셀에 원점을 맞춰 경계 타일도 묶어서 그린다.
         sx, sy = ctypes.c_float(), ctypes.c_float()
         s.SDL_RenderGetScale(canvas.renderer, ctypes.byref(sx), ctypes.byref(sy))
-        camera.x = round(x * sx.value) / sx.value
-        camera.y = round(y * sy.value) / sy.value
+        x, y = round(x * sx.value) / sx.value, round(y * sy.value) / sy.value
+        if self.scene.overview_camera is not None:
+            camera.place(x, y)
+        else:
+            camera.x, camera.y = x, y
         return camera
 
     def update(self, dt):
@@ -150,17 +154,23 @@ class WorldView:
             self.rect(px - 2, py - 2, size + 4, size + 4, (255, 170, 64, round(37 * focus)))
             self.rect(px, py, size, size, (255, 223, 138, round(190 * focus)))
 
-    def world(self, alpha=1.0, *, arrival=None):
+    def world(self, alpha=1.0, *, arrival=None, camera=None):
         scene = self.scene
-        camera = self._camera_for_frame(alpha)
+        camera = camera if camera is not None else self._camera_for_frame(alpha)
         offset = camera.offset
         viewport = camera.view
         tutorial = scene.absorb_tutorial
+        puzzle = scene.constellation
         lit_source = None
         absorb_bursts = []
         s.SDL_SetRenderDrawBlendMode(canvas.renderer, s.SDL_BLENDMODE_BLEND)
         s.SDL_SetRenderDrawColor(canvas.renderer, 16, 13, 26, 255)
         s.SDL_RenderClear(canvas.renderer)
+        if puzzle is not None and puzzle.finish_fade == 1.0:
+            draw_constellation(canvas.renderer, puzzle, camera)
+            return
+        if puzzle is not None and puzzle.solved_age is None:
+            draw_constellation(canvas.renderer, puzzle, camera)
         self.terrain(camera)
         for view in self.electric_views:
             view.draw(camera)
@@ -223,6 +233,9 @@ class WorldView:
             self.player.draw(offset, motion_offset=(shift, 0), run_age=run_age)
         for view in absorb_bursts:
             view.draw(offset)
+        if puzzle is not None and puzzle.solved_age is not None:
+            self.rect(0, 0, camera.width, camera.height, (16, 13, 26, round(255 * puzzle.finish_fade)))
+            draw_constellation(canvas.renderer, puzzle, camera)
         if tutorial is not None and tutorial.framing:
             bar_height = 21 * tutorial.framing ** 2 * (3 - 2 * tutorial.framing)
             self.rect(0, 0, camera.width, bar_height, (5, 4, 10, 240))
@@ -236,7 +249,36 @@ class WorldView:
             scene.movement_debug.report_sprite(self.player.sprite_size, body, hurtbox)
 
     def draw(self, alpha=1.0, *, arrival=None):
-        if self.view_mode == 'zoom_half':
+        puzzle = self.scene.constellation
+        if puzzle is not None:
+            model = self.scene.camera
+            overview = self.scene.overview_camera
+            amount = puzzle.overview
+            camera = self.render_camera
+            target = overview
+            if puzzle.solved_age is not None:
+                if not hasattr(self, '_constellation_frame'):
+                    xs, ys = zip(*puzzle.centers.values())
+                    unit = min(overview.width / 16, overview.height / 9,
+                               max((max(xs) - min(xs) + 144) / 16,
+                                   (max(ys) - min(ys) + 144) / 9))
+                    frame = Camera(model.bounds, size=(16 * unit, 9 * unit))
+                    frame.place((min(xs) + max(xs) - frame.width) / 2,
+                                (min(ys) + max(ys) - frame.height) / 2)
+                    self._constellation_frame = frame
+                target = self._constellation_frame
+            width = round(model.width + (target.width - model.width) * amount)
+            height = round(model.height + (target.height - model.height) * amount)
+            s.SDL_RenderSetLogicalSize(canvas.renderer, width, height)
+            canvas.canvas_width, canvas.canvas_height = width, height
+            if amount:
+                camera.width, camera.height = width, height
+                camera.place(model.x + (target.x - model.x) * amount,
+                             model.y + (target.y - model.y) * amount)
+                self.world(alpha, arrival=arrival, camera=camera)
+            else:
+                self.world(alpha, arrival=arrival)
+        elif self.view_mode == 'zoom_half':
             if self._zoom_target is None:
                 self._zoom_target = s.SDL_CreateTexture(canvas.renderer, s.SDL_PIXELFORMAT_RGBA8888,
                                                         s.SDL_TEXTUREACCESS_TARGET, 640, 360)

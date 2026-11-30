@@ -8,6 +8,7 @@ from game.core.collision import AABB, first_contact_time
 from game.objects.models import AbsorbSource, DisappearingPlatform, Electric, JumpPlatform, MovingPlatform
 from game.objects.player import ACTION_BUFFER, MOVEMENT, Player
 from game.world.absorb_tutorial import FirstAbsorbTutorial, TUTORIAL_LEVEL
+from game.world.constellation import CONSTELLATION_LEVEL, Constellation, heading
 from game.world.movement_debug import MovementDebug
 
 
@@ -33,6 +34,8 @@ class PlayScene:
         self.white_electric = Electric(self.data.get('white_electric', ()), dash_passable=True)
         self.hazards = self.electric.hazards
         self.sources = tuple(AbsorbSource(AABB(*area)) for area in self.data['sources'])
+        self.constellation = (Constellation(self.sources, self.data['checkpoints'][0]['spawn'])
+                              if self.data.get('identifier') == CONSTELLATION_LEVEL else None)
         self.moving = tuple(MovingPlatform(AABB(*obj['area']), obj['end_x'], obj['speed'])
                             for obj in self.data['moving'])
         self.disappearing = tuple(DisappearingPlatform(AABB(*obj['area']),
@@ -43,12 +46,16 @@ class PlayScene:
         exit_area = self.data['exit']
         self.exit = AABB(*exit_area) if exit_area is not None and not self.right_edge_exit else None
         self.player = Player(*self.data['checkpoints'][0]['spawn'])
-        self.camera = Camera(self.bounds, size=LOGICAL_SIZE)
+        self.overview_camera = (Camera(self.bounds, size=self.data['size'])
+                                if self.constellation is not None else None)
+        self.camera = self.make_camera()
         self.held_keys = {}
         self.view = None
         self.movement_debug = None
         self.absorb_tutorial = None
         self.restart(full=True)
+        if self.constellation is not None:
+            self.constellation.observing = True
         if level_data.get('identifier') == TUTORIAL_LEVEL and self.sources:
             self.absorb_tutorial = FirstAbsorbTutorial(
                 self, HORIZONTAL_KEYS.keys() | VERTICAL_KEYS.keys(), JUMP_KEYS)
@@ -57,6 +64,13 @@ class PlayScene:
         # 데이터·물리 검증에는 SDL 리소스를 만들지 않아도 된다.
         from game.world.view import WorldView
         self.view = WorldView(self)
+
+    def make_camera(self, size=LOGICAL_SIZE):
+        if self.constellation is None:
+            return Camera(self.bounds, size=size)
+        scale = min(1, self.bounds.width / size[0], self.bounds.height / size[1])
+        return Camera(self.bounds, size=tuple(max(1, round(axis * scale)) for axis in size),
+                      horizontal_anchor=.5)
 
     @property
     def active_one_way(self):
@@ -75,6 +89,8 @@ class PlayScene:
     def restart(self, *, full=False):
         if self.absorb_tutorial is not None:
             self.absorb_tutorial.reset()
+        if self.constellation is not None:
+            self.constellation.reset()
         if full:
             self.checkpoint = 0
             self.saved_level = 1
@@ -86,7 +102,7 @@ class PlayScene:
         self.player.set_speed_level(self.saved_level)
         for source, consumed in zip(self.sources, self.saved_sources):
             source.reset()
-            source.consumed = consumed
+            source.consumed = consumed and self.constellation is None
         for obj in self.moving + self.disappearing + self.jump_platforms:
             obj.reset()
         self._clear_input()
@@ -227,6 +243,10 @@ class PlayScene:
         bottom = area.bottom + half if self.player.dash_vy > 0 else area.bottom
         return AABB(area.left, bottom, area.width, half)
 
+    @property
+    def _absorb_sources(self):
+        return self.sources if self.constellation is None else self.constellation.candidates
+
     def try_absorb(self, direction):
         active = self.player.dash_left > 0
         if self.player.state == 'DEAD' or not (active or self._absorb_contacts):
@@ -235,7 +255,9 @@ class PlayScene:
         if hazards and any(map(self.player.hurtbox.overlaps, hazards)):
             return False
         body = self.player.body
-        for source in self.sources:
+        for source in self._absorb_sources:
+            if self.constellation and self.constellation.turn_delay(self.player, source) > 1e-8:
+                continue
             recent = self._absorb_contacts.get(source)
             area = self._absorb_area(source, direction)
             contact = body if active and area.overlaps(body) else None
@@ -246,6 +268,8 @@ class PlayScene:
                 self._clear_absorb_input()
                 self.player.increase_speed_level()
                 self.player.redirect_dash(*direction, recent_contact=recent is not None)
+                if self.constellation is not None:
+                    self.constellation.absorb(source, heading(self.player.dash_vx, self.player.dash_vy))
                 if self.play_absorb_sound is not None:
                     self.play_absorb_sound(self.player.absorb_chain)
                 if self.view is not None:
@@ -262,7 +286,7 @@ class PlayScene:
         if not self.player.dash_paths:
             return
         grace = MOVEMENT['absorb_contact_grace']
-        for source in self.sources:
+        for source in self._absorb_sources:
             if source.consumed:
                 continue
             for box, dx, dy, offset, duration in self.player.dash_paths:
@@ -286,6 +310,8 @@ class PlayScene:
             self.view.remember_positions()
         if self.paused or self.complete:
             return
+        if self.constellation is not None and (self.constellation.observing or self.constellation.zoom_age > 0):
+            return
         left = s.SDLK_LEFT in self.held_keys or s.SDLK_a in self.held_keys
         right = s.SDLK_RIGHT in self.held_keys or s.SDLK_d in self.held_keys
         self.player.set_move_direction(right - left)
@@ -301,12 +327,16 @@ class PlayScene:
             hit = first_contact_time(
                 self.player.body, self.player.dash_vx * horizon, self.player.dash_vy * horizon,
                 (self._absorb_area(source, self._absorb_direction)
-                 for source in self.sources if not source.consumed),
+                 for source in self._absorb_sources if not source.consumed),
             )
             if hit is not None and hit < 1:
                 contact_dt = horizon * (hit + (1 - hit) * 1e-6)
+                if self.constellation:
+                    target, = self.constellation.candidates
+                    delay = self.constellation.turn_delay(self.player, target)
+                    contact_dt = min(dt, max(contact_dt, delay))
                 self._step(contact_dt)
-                if not self.complete:
+                if not self.complete and contact_dt < dt:
                     self._step(dt - contact_dt)
                 return
         self._step(dt)
@@ -366,7 +396,11 @@ class PlayScene:
             self.player.set_move_direction(0)
         if not self.complete:
             self._start_buffered_action()
-        self.camera.follow(self.player.x, self.player.y + self.player.body_height / 2, dt)
+        center_y = self.player.y + self.player.body_height / 2
+        if self.constellation:
+            self.camera.snap(self.player.x, center_y)
+        else:
+            self.camera.follow(self.player.x, center_y, dt)
 
     def draw(self, alpha=1.0, *, arrival=None):
         self.view.draw(1.0 if self.paused or self.complete else alpha, arrival=arrival)

@@ -2,16 +2,16 @@
 import json
 
 from game.core.audio import GameAudio
-from game.core.camera import Camera
 from game.core.display import DEFAULT_VIEW_MODE, VIEW_SIZES, set_fullscreen
 from game.core.paths import ART_ROOT, PROJECT_ROOT
 from game.menu import Menu
+from game.world.constellation import CONSTELLATION_LEVEL
 from game.world.level import load_ldtk
 from game.world.scene import PlayScene
 
 
 
-LEVEL_ORDER = ('Level_0', 'Level_1', 'Level_2')
+LEVEL_ORDER = ('Level_0', 'Level_1', 'Level_2', CONSTELLATION_LEVEL)
 LEVEL_MUSIC = dict.fromkeys(LEVEL_ORDER, 'Sirens_in_Darkness_Rain_Reduced_V3.wav')
 ABSORB_SOUND_STEPS = 4
 
@@ -76,10 +76,11 @@ class GameSession:
     def apply_view(self):
         if self.scene:
             scene = self.scene
-            scene.camera = Camera(scene.bounds, size=VIEW_SIZES[self.view_mode])
+            mode = DEFAULT_VIEW_MODE if scene.constellation is not None else self.view_mode
+            scene.camera = scene.make_camera(VIEW_SIZES[mode])
             scene.camera.snap(scene.player.x, scene.player.y + scene.player.body_height / 2)
-            scene.view.view_mode = self.view_mode
-            scene.view.player.zoom = 1.0 if self.view_mode == 'logical_1920' else .5
+            scene.view.view_mode = mode
+            scene.view.player.zoom = 1.0 if mode == 'logical_1920' else .5
             scene.view.remember_positions()
 
     def next_level_identifier(self):
@@ -105,7 +106,7 @@ class GameSession:
                 identifier = self.scene.data.get('identifier')
             level_data = load_ldtk(ART_ROOT / 'levels/gleam.ldtk', identifier,
                                    preferred=LEVEL_ORDER[0])
-            level_data['right_edge_exit'] = True
+            level_data['right_edge_exit'] = level_data['identifier'] != CONSTELLATION_LEVEL
             replacement = PlayScene(level_data, play_absorb_sound=self.play_absorb_sound)
             replacement.open()
         except (OSError, ValueError, RuntimeError) as exc:

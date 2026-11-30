@@ -8,6 +8,7 @@ import sdl2 as s
 from game.core import framework
 from game.core.display import LOGICAL_SIZE, VIEW_SIZES, WINDOW_SIZE
 from game.core.paths import ART_ROOT
+from game.world.constellation import CONSTELLATION_LEVEL, FINALE_TIME
 from game.world.scene import HORIZONTAL_KEYS, VERTICAL_KEYS
 
 
@@ -76,6 +77,9 @@ class TitleMode(Mode):
             key = pressed_key(event)
             if key is None:
                 continue
+            if key == s.SDLK_F4:
+                framework.push_mode(LoadingMode(self.session, self, identifier=CONSTELLATION_LEVEL))
+                return
             action = self.session.menu.handle(key, self.session)
             if action == 'start':
                 self.wake_start = perf_counter()
@@ -146,7 +150,7 @@ class PlayMode(WorldMode):
     def __init__(self, session, scene, *, run_in=False):
         super().__init__(session)
         self.scene = scene
-        self._arrival_age = 0.0 if run_in else None
+        self._arrival_age = 0.0 if run_in and scene.constellation is None else None
         self._starlight_revision = scene.player.reset_revision
 
     def enter(self):
@@ -178,12 +182,13 @@ class PlayMode(WorldMode):
             key = pressed_key(event)
             lost_focus = (event.type == s.SDL_WINDOWEVENT
                           and event.window.event == s.SDL_WINDOWEVENT_FOCUS_LOST)
-            if key in (s.SDLK_p, s.SDLK_ESCAPE, s.SDLK_F5) or lost_focus:
+            if key in (s.SDLK_p, s.SDLK_ESCAPE, s.SDLK_F4, s.SDLK_F5) or lost_focus:
                 self._handle_scene_events(events[:i])
                 if key in (s.SDLK_p, s.SDLK_ESCAPE):
                     session.audio.play_menu_sound('back')
-                if key == s.SDLK_F5:
-                    framework.push_mode(LoadingMode(session, self))
+                if key in (s.SDLK_F4, s.SDLK_F5):
+                    identifier = CONSTELLATION_LEVEL if key == s.SDLK_F4 else None
+                    framework.push_mode(LoadingMode(session, self, identifier=identifier))
                 else:
                     framework.push_mode(PauseMode(session))
                 return
@@ -193,6 +198,19 @@ class PlayMode(WorldMode):
         self._handle_scene_events(events)
 
     def _handle_scene_events(self, events):
+        puzzle = self.scene.constellation
+        if puzzle is not None:
+            for event in events:
+                key = pressed_key(event)
+                if key == s.SDLK_TAB and puzzle.solved_age is None:
+                    puzzle.observing = not puzzle.observing
+                    self.scene._clear_input()
+                    return
+                if key == s.SDLK_r:
+                    self.scene.restart(full=True)
+                    return
+            if puzzle.observing or puzzle.zoom_age > 0 or puzzle.solved_age is not None:
+                return
         if self._arrival_age is not None:
             # 입장 중에는 방향만 기억하고 점프와 대시는 받지 않는다.
             self.scene.handle_events(event for event in events
@@ -210,6 +228,9 @@ class PlayMode(WorldMode):
     def time_scale(self):
         if self._arrival_age is not None:
             return 0.0
+        puzzle = self.scene.constellation
+        if puzzle is not None:
+            return puzzle.time_scale(self.scene.player)
         tutorial = self.scene.absorb_tutorial
         return 1.0 if tutorial is None else tutorial.time_scale
 
@@ -218,9 +239,22 @@ class PlayMode(WorldMode):
         if self._arrival_age is not None:
             self._arrival_age = min(LEVEL_ARRIVAL_TIME, self._arrival_age + dt)
             return
+        puzzle = self.scene.constellation
+        if puzzle is not None:
+            if puzzle.solved_age is not None and self.scene.player.dash_left <= 0:
+                puzzle.observing = True
+            puzzle.advance(dt)
+            if puzzle.solved_age is not None and puzzle.solved_age >= FINALE_TIME:
+                if not self.scene.complete:
+                    self.scene.complete = True
+                    framework.push_mode(EndingMode(self.session))
+                return
         if not self._starlight_interrupted():
             view = self.scene.view
-            self.session.audio.update_starlight(view is not None and view.player.sparkles_active, dt)
+            sparkles = view is not None and view.player.sparkles_active
+            if puzzle is not None and puzzle.solved_age is not None:
+                sparkles = puzzle.solved_age < 1.8
+            self.session.audio.update_starlight(sparkles, dt)
         tutorial = self.scene.absorb_tutorial
         if tutorial is not None:
             tutorial.advance_frame(dt)
@@ -254,6 +288,9 @@ class PlayMode(WorldMode):
             self.scene.draw(1.0, arrival=(self._arrival_age, remaining))
             return
         super().draw(alpha if self.time_scale else 1.0)
+        puzzle = self.scene.constellation
+        if puzzle is not None and puzzle.observing and puzzle.solved_age is None:
+            self.session.menu.label('Tab  플레이', 23, 480, 42, (209, 230, 238), centered=True)
         tutorial = self.scene.absorb_tutorial
         if tutorial is not None:
             if tutorial.controls:
@@ -325,7 +362,7 @@ class LoadingMode(WorldMode):
     def enter(self):
         super().enter()
         # 첫 로딩 중에는 마지막 타이틀 화면을 보여 준다.
-        if self.previous is None:
+        if self.previous is None or isinstance(self.previous, TitleMode):
             self._load()
 
     def after_present(self):
@@ -343,7 +380,7 @@ class LoadingMode(WorldMode):
             framework.pop_mode()
             if isinstance(self.previous, EndingMode):
                 framework.pop_mode()
-            if not isinstance(self.previous, PauseMode):
+            if not isinstance(self.previous, (PauseMode, TitleMode)):
                 framework.push_mode(PauseMode(session))
 
 
